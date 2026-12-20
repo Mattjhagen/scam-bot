@@ -96,6 +96,10 @@ class _Settings:
         self.HONEYPOT_ENABLED = os.getenv("HONEYPOT_ENABLED", "true").lower() == "true"
         self.HONEYPOT_SCORE_THRESHOLD = float(os.getenv("HONEYPOT_SCORE_THRESHOLD", "0.4"))
         self.MAX_TRACKERS_PER_CONVERSATION = int(os.getenv("MAX_TRACKERS_PER_CONVERSATION", "2"))
+        # Human-like reply pacing: wait before sending so replies do not look instant
+        self.REPLY_DELAY_MIN = float(os.getenv("REPLY_DELAY_MIN", "3"))
+        self.REPLY_DELAY_MAX = float(os.getenv("REPLY_DELAY_MAX", "20"))
+        self.REPLY_TYPING_CPS = float(os.getenv("REPLY_TYPING_CPS", "14"))
         # Public base URL for tracked links (falls back to https://PUBLIC_HOST)
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
         self.GEOIP_ENABLED = os.getenv("GEOIP_ENABLED", "true").lower() == "true"

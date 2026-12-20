@@ -604,6 +604,37 @@ def test_transfer_webhook_dials_configured_number(client, monkeypatch):
     assert "not configured" in response.text.lower()
 
 
+def test_reply_delay_looks_human(monkeypatch):
+    import random
+    from src.messaging.agent import compute_reply_delay
+
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "REPLY_DELAY_MIN", 3.0)
+    monkeypatch.setattr(settings, "REPLY_DELAY_MAX", 20.0)
+    monkeypatch.setattr(settings, "REPLY_TYPING_CPS", 14.0)
+
+    rng = random.Random(7)
+    short = compute_reply_delay("Hi", rng)
+    long = compute_reply_delay("Oh dear, let me find my glasses. " * 20, rng)
+    assert short >= 3.0
+    assert long <= 20.0
+    assert short < long or short == 3.0
+
+    # Never an instant reply when delay is enabled
+    assert compute_reply_delay("hello", rng) >= 3.0
+
+    # Disabled when the bounds are zero
+    monkeypatch.setattr(settings, "REPLY_DELAY_MIN", 0.0)
+    monkeypatch.setattr(settings, "REPLY_DELAY_MAX", 0.0)
+    assert compute_reply_delay("hello", rng) == 0.0
+
+    # Tests never sleep
+    monkeypatch.setattr(settings, "ENV", "testing")
+    monkeypatch.setattr(settings, "REPLY_DELAY_MIN", 3.0)
+    monkeypatch.setattr(settings, "REPLY_DELAY_MAX", 20.0)
+    assert compute_reply_delay("hello", rng) == 0.0
+
+
 def test_edge_tts_free_provider(client, monkeypatch, tmp_path):
     import asyncio
     import sys
