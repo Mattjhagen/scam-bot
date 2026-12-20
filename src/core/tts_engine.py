@@ -87,6 +87,27 @@ def synthesize_tts_gtts(text: str, output_file: str) -> str:
     return output_file
 
 
+EDGE_TTS_DEFAULT_VOICE = "en-US-GuyNeural"
+
+
+def _edge_tts_voice(voice_id: str = None) -> str:
+    return voice_id or os.getenv("EDGE_TTS_VOICE", EDGE_TTS_DEFAULT_VOICE)
+
+
+async def _synthesize_tts_edge_async(text: str, output_file: str, voice_id: str = None) -> str:
+    """Free Microsoft Edge voices through edge-tts. No API key; needs internet. Writes MP3."""
+    if not text or not text.strip():
+        raise ValueError("No text to speak")
+    try:
+        import edge_tts
+    except ImportError as exc:
+        raise RuntimeError("edge-tts is not installed (pip install edge-tts)") from exc
+    Path(output_file).parent.mkdir(parents=True, exist_ok=True)
+    communicate = edge_tts.Communicate(text, _edge_tts_voice(voice_id))
+    await communicate.save(output_file)
+    return output_file
+
+
 def synthesize_tts_elevenlabs(text: str, output_file: str, voice_id: str = None) -> str:
     voice_id = voice_id or settings.ELEVENLABS_VOICE_ID
     api_key = settings.ELEVENLABS_API_KEY
@@ -249,6 +270,8 @@ async def synthesize_tts_async(text: str, output_file: str, provider: str = None
         result = await asyncio.get_event_loop().run_in_executor(
             None, synthesize_tts_elevenlabs, text, output_file, voice_id
         )
+    elif provider == "edge":
+        result = await _synthesize_tts_edge_async(text, output_file, voice_id)
     elif provider == "kokoro":
         result = await asyncio.get_event_loop().run_in_executor(
             None, synthesize_tts_kokoro, text, output_file, voice_id
@@ -301,6 +324,8 @@ async def synthesize_tts_to_mulaw(text: str, output_file: str, persona: str = No
     voice_id = settings.ELEVENLABS_VOICE_ID if provider == "elevenlabs" else settings.POLLY_VOICE_ID
     if provider == "kokoro":
         voice_id = os.getenv("KOKORO_VOICE", "af_heart")
+    if provider == "edge":
+        voice_id = _edge_tts_voice()
     key = _cache_key(text, provider, voice_id or "")
 
     cached_b64 = _get_cached_mulaw(key)
@@ -337,7 +362,9 @@ async def synthesize_tts_to_mulaw(text: str, output_file: str, persona: str = No
         _tts_cache[f"{key}:mulaw"] = base64.b64encode(mulaw_data).decode()
         _cleanup_temp_file(wav_file)
         return base64.b64encode(mulaw_data).decode()
-    if provider == "elevenlabs":
+    if provider == "edge":
+        await _synthesize_tts_edge_async(text, mp3_file, voice_id)
+    elif provider == "elevenlabs":
         await asyncio.get_event_loop().run_in_executor(
             None, synthesize_tts_elevenlabs, text, mp3_file, voice_id
         )

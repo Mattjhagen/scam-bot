@@ -30,7 +30,7 @@ locations, transcripts, audio) that the owner can export and send to authorities
 - `POST /telephony/voice` answers suspected scam calls, streams audio over
   WebSocket, transcribes it, and lets a persona talk back (existing flow).
 - Speech-to-text: `STT_PROVIDER=local` (faster-whisper) or `openai` (hosted).
-- Text-to-speech: `TTS_PROVIDER=elevenlabs | polly | gtts | kokoro | piper`.
+- Text-to-speech: `TTS_PROVIDER=edge | elevenlabs | polly | gtts | kokoro | piper` (free default `edge`).
 - `POST /telephony/transfer` returns TwiML that dials `TRANSFER_NUMBER`
   (second honeypot line or a human). Point a Twilio number's webhook here to
   forward calls.
@@ -78,8 +78,11 @@ Open `http://localhost:8000/dashboard/` and enter your `API_KEY`.
 ### 3. Voice API + TTS API
 - LLM + hosted transcription: `OPENAI_API_KEY` (set `STT_PROVIDER=openai` to
   use the hosted speech-to-text API; `local` needs no key).
-- Natural TTS: `TTS_PROVIDER=elevenlabs`, `ELEVENLABS_API_KEY`,
-  `ELEVENLABS_VOICE_ID`. Free fallback: `TTS_PROVIDER=gtts`.
+- Free options: LLM + Whisper on Groq's free plan (`OPENAI_BASE_URL=https://api.groq.com/openai/v1`),
+  TTS with `TTS_PROVIDER=edge` (free Microsoft voices, no key) or `gtts`, and
+  local `faster-whisper` / `piper`. Paid: ElevenLabs (`ELEVENLABS_API_KEY`,
+  `ELEVENLABS_VOICE_ID`).
+- Full free-stack list and the business plan: [docs/BUSINESS_PLAN.md](docs/BUSINESS_PLAN.md).
 
 ### 4. Tracked links
 Set `PUBLIC_HOST` (public HTTPS domain or tunnel) so `/t/<token>` links are

@@ -604,6 +604,42 @@ def test_transfer_webhook_dials_configured_number(client, monkeypatch):
     assert "not configured" in response.text.lower()
 
 
+def test_edge_tts_free_provider(client, monkeypatch, tmp_path):
+    import asyncio
+    import sys
+    import types
+    from src.core import tts_engine
+
+    captured = {}
+
+    class FakeCommunicate:
+        def __init__(self, text, voice):
+            captured["text"] = text
+            captured["voice"] = voice
+
+        async def save(self, path):
+            with open(path, "wb") as f:
+                f.write(b"ID3fake-mp3")
+
+    fake_mod = types.ModuleType("edge_tts")
+    fake_mod.Communicate = FakeCommunicate
+    monkeypatch.setitem(sys.modules, "edge_tts", fake_mod)
+    monkeypatch.delenv("EDGE_TTS_VOICE", raising=False)
+
+    out = tmp_path / "edge.mp3"
+    result = asyncio.run(tts_engine._synthesize_tts_edge_async("hello there", str(out)))
+    assert result == str(out)
+    assert out.read_bytes() == b"ID3fake-mp3"
+    assert captured == {"text": "hello there", "voice": "en-US-GuyNeural"}
+
+    # The integration status page reports edge TTS as configured without any API key
+    monkeypatch.setattr(settings, "TTS_PROVIDER", "edge")
+    data = client.get("/api/integrations", headers=API_HEADERS).json()["integrations"]
+    tts = next(i for i in data if i["key"] == "tts")
+    assert tts["configured"] is True
+    assert "edge" in tts["name"]
+
+
 def test_stt_openai_provider_falls_back_to_local(client, monkeypatch, tmp_path):
     import importlib
     stt = importlib.import_module("src.nlp.transcribe_audio")

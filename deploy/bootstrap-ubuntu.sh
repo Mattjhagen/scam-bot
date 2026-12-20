@@ -25,6 +25,6 @@ echo
 echo "Next steps:"
 echo "  1. cp .env.example .env"
 echo "  2. Edit .env: set DOMAIN, PUBLIC_HOST, TRACKED_LINK_BASE=https://\$DOMAIN,"
-echo "     API_KEY, OPENAI_API_KEY, PHOTON_*, TWILIO_*, TTS_PROVIDER=elevenlabs + ELEVENLABS_API_KEY"
+echo "     API_KEY, OPENAI_API_KEY, PHOTON_*, TWILIO_*, TTS_PROVIDER=edge (free) or elevenlabs + ELEVENLABS_API_KEY"
 echo "  3. docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build"
 echo "  4. Open https://<DOMAIN>/dashboard/ and enter your API_KEY"

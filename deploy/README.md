@@ -59,9 +59,9 @@ PHOTON_WEBHOOK_SECRET=<whsec_...>
 TWILIO_ACCOUNT_SID=<sid>
 TWILIO_AUTH_TOKEN=<token>
 TWILIO_PHONE_NUMBER=+1...
-TTS_PROVIDER=elevenlabs
-ELEVENLABS_API_KEY=<key>
-ELEVENLABS_VOICE_ID=<voice id>
+# Free TTS needs no key; for paid voices use TTS_PROVIDER=elevenlabs + ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID
+TTS_PROVIDER=edge
+EDGE_TTS_VOICE=en-US-GuyNeural
 STT_PROVIDER=local
 REQUIREMENTS=requirements-lite.txt
 ```
@@ -175,10 +175,11 @@ PHOTON_WEBHOOK_SECRET=<whsec_...>
 TWILIO_ACCOUNT_SID=<sid>
 TWILIO_AUTH_TOKEN=<token>
 TWILIO_PHONE_NUMBER=+1...
-TTS_PROVIDER=elevenlabs
-ELEVENLABS_API_KEY=<key>
-ELEVENLABS_VOICE_ID=<voice id>
+# Free TTS needs no key; for paid voices use TTS_PROVIDER=elevenlabs + ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID
+TTS_PROVIDER=edge
+EDGE_TTS_VOICE=en-US-GuyNeural
 STT_PROVIDER=openai
+OPENAI_TRANSCRIBE_MODEL=whisper-large-v3-turbo
 REQUIREMENTS=requirements-lite.txt
 ```
 
@@ -195,7 +196,7 @@ voice webhook to `https://scam.packieai.help/telephony/voice`.
 ## 3. Other free cloud hosts
 
 Any Ubuntu 24.04 VM with 1 GB+ RAM works with `requirements-lite.txt`.
-On a 1 GB machine also set `STT_PROVIDER=openai` and `TTS_PROVIDER=elevenlabs`
+On a 1 GB machine also set `STT_PROVIDER=openai` (Groq Whisper free tier) and `TTS_PROVIDER=edge` (or `TTS_PROVIDER=gtts`)
 (or `gtts`) so nothing heavy runs locally.
 
 - **Dell R510** section above is still the best long-term home; Oracle Always

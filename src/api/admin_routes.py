@@ -385,6 +385,7 @@ async def get_integrations(api_key: Optional[str] = Depends(API_KEY_HEADER)):
     _require_api_key(api_key)
     tts_provider = (settings.TTS_PROVIDER or "gtts").lower()
     tts_ready = {
+        "edge": True,
         "elevenlabs": bool(settings.ELEVENLABS_API_KEY and settings.ELEVENLABS_VOICE_ID),
         "polly": bool(settings.AWS_ACCESS_KEY_ID and settings.AWS_SECRET_ACCESS_KEY),
         "kokoro": bool(settings.ENABLE_LOCAL_TTS),
@@ -415,7 +416,7 @@ async def get_integrations(api_key: Optional[str] = Depends(API_KEY_HEADER)):
             },
             {
                 "key": "tts", "name": f"Text-to-speech ({tts_provider})",
-                "configured": bool(tts_ready), "env_vars": ["TTS_PROVIDER", "ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"],
+                "configured": bool(tts_ready), "env_vars": ["TTS_PROVIDER", "EDGE_TTS_VOICE", "ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"],
                 "detail": "provider keys " + ("set" if tts_ready else "NOT set"),
             },
             {

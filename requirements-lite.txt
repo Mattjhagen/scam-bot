@@ -1,11 +1,12 @@
 # Light dependency set for home servers with older CPUs (e.g. Dell R510) and
 # small free cloud VMs. No Torch / Kokoro / Piper: use a hosted TTS provider
-# (TTS_PROVIDER=elevenlabs or gtts). Speech-to-text stays local with
+# (TTS_PROVIDER=edge, gtts or elevenlabs). Speech-to-text stays local with
 # faster-whisper tiny, or set STT_PROVIDER=openai for hosted transcription.
 openai>=1.0.0
 python-dotenv>=1.0.0
 faster-whisper>=0.98
 gTTS>=2.5.0
+edge-tts>=7.3.1
 numpy>=1.26.0
 soundfile>=0.12.0
 pydub>=0.25.0
