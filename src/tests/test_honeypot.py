@@ -604,6 +604,17 @@ def test_transfer_webhook_dials_configured_number(client, monkeypatch):
     assert "not configured" in response.text.lower()
 
 
+def test_dashboard_and_favicon(client):
+    page = client.get("/dashboard/")
+    assert page.status_code == 200
+    assert "/dashboard/favicon.svg" in page.text
+    favicon = client.get("/dashboard/favicon.svg")
+    assert favicon.status_code == 200
+    assert "svg" in favicon.headers["content-type"]
+    root_icon = client.get("/favicon.ico")
+    assert root_icon.status_code == 200
+
+
 def test_reply_delay_looks_human(monkeypatch):
     import random
     from src.messaging.agent import compute_reply_delay
