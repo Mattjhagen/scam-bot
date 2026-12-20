@@ -9,8 +9,11 @@ WORKDIR /app
 
 RUN groupadd -r scambot && useradd -r -g scambot scambot && mkdir -p /home/scambot && chown scambot:scambot /home/scambot
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# requirements-lite.txt = fast install, no Torch (best for R510 / small cloud VMs, hosted TTS)
+# requirements.txt      = full install with local Kokoro/Piper TTS
+ARG REQUIREMENTS=requirements.txt
+COPY requirements.txt requirements-lite.txt ./
+RUN pip install --no-cache-dir -r ${REQUIREMENTS}
 
 FROM base AS runtime
 
@@ -21,7 +24,7 @@ USER scambot
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request, json; r=urllib.request.urlopen('http://localhost:8000/health', timeout=5); data=json.load(r); exit(0 if data.get('status')=='healthy' else 1)" || exit 1
 
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

@@ -46,6 +46,13 @@ class _Settings:
         # Redis (for background tasks / task queue)
         self.REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
+        # Speech-to-text (voice API): "local" = faster-whisper on this server, "openai" = hosted Whisper API
+        self.STT_PROVIDER = os.getenv("STT_PROVIDER", "local")
+        self.OPENAI_TRANSCRIBE_MODEL = os.getenv("OPENAI_TRANSCRIBE_MODEL", "whisper-1")
+
+        # Call transfer: where /telephony/transfer sends a call (honeypot line or human)
+        self.TRANSFER_NUMBER = os.getenv("TRANSFER_NUMBER", "")
+
         # TTS
         self.TTS_PROVIDER = os.getenv("TTS_PROVIDER", "kokoro")
         self.ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
@@ -74,6 +81,26 @@ class _Settings:
 
         # Persona
         self.DEFAULT_PERSONA = os.getenv("DEFAULT_PERSONA", "elderly_cardholder")
+        self.MESSAGING_PERSONA = os.getenv("MESSAGING_PERSONA", "") or self.DEFAULT_PERSONA
+
+        # Photon messaging (iMessage, WhatsApp, SMS)
+        self.PHOTON_API_KEY = os.getenv("PHOTON_API_KEY", "")
+        self.PHOTON_PROJECT_ID = os.getenv("PHOTON_PROJECT_ID", "")
+        self.PHOTON_WEBHOOK_SECRET = os.getenv("PHOTON_WEBHOOK_SECRET", "")
+        self.PHOTON_API_BASE = os.getenv("PHOTON_API_BASE", "https://api.photon.codes")
+        self.PHOTON_API_VERSION = os.getenv("PHOTON_API_VERSION", "2026-07-01")
+        # Comma-separated handles (phone or email) that get a plain reply, not a persona
+        self.PHOTON_TRUSTED_HANDLES = os.getenv("PHOTON_TRUSTED_HANDLES", "")
+
+        # Honeypot behaviour
+        self.HONEYPOT_ENABLED = os.getenv("HONEYPOT_ENABLED", "true").lower() == "true"
+        self.HONEYPOT_SCORE_THRESHOLD = float(os.getenv("HONEYPOT_SCORE_THRESHOLD", "0.4"))
+        self.MAX_TRACKERS_PER_CONVERSATION = int(os.getenv("MAX_TRACKERS_PER_CONVERSATION", "2"))
+        # Public base URL for tracked links (falls back to https://PUBLIC_HOST)
+        self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
+        self.GEOIP_ENABLED = os.getenv("GEOIP_ENABLED", "true").lower() == "true"
+        self.EXPORT_DIR = os.getenv("EXPORT_DIR", str(_BASE_DIR / "data" / "exports"))
+        self.ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", str(_BASE_DIR / "data" / "attachments"))
 
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))

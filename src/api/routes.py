@@ -133,6 +133,32 @@ async def voice_webhook(request: Request):
         db.close()
 
 
+@router.post("/telephony/transfer")
+async def transfer_call(request: Request):
+    """Twilio webhook that forwards an answered call to TRANSFER_NUMBER (honeypot line or human).
+
+    App users (or carriers) can point a call to this URL when a call needs to be handed off.
+    """
+    form = await request.form()
+    if not _validate_twilio_request(request, dict(form)):
+        return Response(content="<?xml version='1.0' encoding='UTF-8'?><Response></Response>",
+                        media_type="text/xml", status_code=403)
+
+    resp = VoiceResponse()
+    target = (settings.TRANSFER_NUMBER or "").strip()
+    if target:
+        resp.say("Please hold while we connect you.", voice="alice")
+        if settings.TWILIO_PHONE_NUMBER:
+            dial = resp.dial(caller_id=settings.TWILIO_PHONE_NUMBER, timeout=30)
+        else:
+            dial = resp.dial(timeout=30)
+        dial.number(target)
+    else:
+        resp.say("Call transfer is not configured.", voice="alice")
+    resp.hangup()
+    return Response(content=str(resp), media_type="text/xml")
+
+
 @router.post("/telephony/recording-status")
 async def recording_status(request: Request):
     form = await request.form()

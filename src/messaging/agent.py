@@ -1,0 +1,405 @@
+"""Honeypot conversation agent for Photon message.received events (iMessage, WhatsApp, SMS...)."""
+
+import logging
+import re
+import secrets
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..core.database import SessionLocal
+from ..core.models import (
+    Conversation,
+    ConversationMessage,
+    IntelEntity,
+    Persona,
+    TrackedLink,
+    User,
+    WebhookEvent,
+)
+from ..nlp.generate_reply import generate_reply_with_prompt
+from . import intel
+from .personas import build_system_prompt, get_persona_for_conversation, seed_personas
+from .photon import PhotonClient, PhotonError
+
+logger = logging.getLogger("scambot.honeypot")
+
+# Module-level client so tests can swap it out.
+photon_client = PhotonClient()
+
+TRUSTED_REPLY = (
+    "ScamBot honeypot line is active. You are on the trusted list, so no persona is engaged. "
+    "Text from an unknown number to test the trap."
+)
+
+TRACKER_SENTENCE = "Here is the photo you asked for: {url}"
+
+FALLBACK_REPLIES = [
+    "Oh dear, could you say that again? This phone is so small I can barely read it.",
+    "Hold on, let me find my glasses. What were you saying?",
+    "I'm sorry, who is this again? My grandson usually handles this.",
+]
+
+MEDIA_REQUEST_RE = re.compile(
+    r"\b(send|take|show|share|picture|photo|snap|upload|write down|give me|email me)\b", re.IGNORECASE
+)
+MEDIA_OBJECT_RE = re.compile(
+    r"\b(photo|picture|pic|selfie|image|screenshot|document|statement|bill|letter|passport|licen[cs]e|card|address|email)\b",
+    re.IGNORECASE,
+)
+
+PERSONA_COLUMNS = ("key", "name", "description", "system_prompt", "greeting", "voice_id", "is_active", "is_default")
+
+
+def _handle_key(handle: str) -> str:
+    return (handle or "").strip().lower()
+
+
+def is_trusted_handle(db: Session, handle: str) -> bool:
+    """Registered app users and PHOTON_TRUSTED_HANDLES get a plain reply instead of a persona."""
+    raw = _handle_key(handle)
+    if not raw:
+        return False
+    normalized = intel.normalize_phone(handle) or raw
+    env_handles = {_handle_key(h) for h in (settings.PHOTON_TRUSTED_HANDLES or "").split(",") if h.strip()}
+    env_normalized = {intel.normalize_phone(h) for h in env_handles}
+    if raw in env_handles or normalized in env_handles or normalized in env_normalized:
+        return True
+    candidate_phones = {p for p in (raw, normalized) if p}
+    if candidate_phones:
+        user = db.query(User).filter(User.phone_number.in_(candidate_phones)).first()
+        if user:
+            return True
+    if "@" in raw:
+        if db.query(User).filter(User.email == raw).first():
+            return True
+    return False
+
+
+def parse_inbound_content(content: dict) -> Optional[tuple[str, str, dict]]:
+    """Turn a Photon message content object into (text_for_bot, content_type, meta)."""
+    if not isinstance(content, dict):
+        return None
+    ctype = (content.get("type") or "").lower()
+    meta: dict = {"content": content}
+
+    if ctype == "text":
+        return (content.get("text") or "").strip(), "text", meta
+    if ctype == "group":
+        parts = content.get("parts") or []
+        texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("type") == "text"]
+        attachments = [
+            p.get("attachmentId") for p in parts
+            if isinstance(p, dict) and p.get("type") in ("attachment", "voice") and p.get("attachmentId")
+        ]
+        if attachments:
+            meta["attachment_ids"] = attachments
+        text = " ".join(t for t in texts if t).strip()
+        if not text:
+            text = "[sent an attachment]"
+        return text, "group", meta
+    if ctype in ("attachment", "sticker", "app", "location.request", "poll"):
+        if content.get("attachmentId"):
+            meta["attachment_ids"] = [content.get("attachmentId")]
+        label = {
+            "attachment": "[sent an attachment]",
+            "sticker": "[sent a sticker]",
+            "app": "[sent an app card]",
+            "location.request": "[asked for a location]",
+            "poll": "[sent a poll]",
+        }.get(ctype, "[sent an attachment]")
+        return label, ctype, meta
+    if ctype == "voice":
+        if content.get("attachmentId"):
+            meta["attachment_ids"] = [content.get("attachmentId")]
+        meta["voice"] = True
+        return "[sent a voice note]", "voice", meta
+    if ctype == "reaction":
+        return None
+    return "[sent a message]", ctype or "unknown", meta
+
+
+def _conversation_history(db: Session, conversation: Conversation, exclude_message_id: Optional[int] = None) -> list:
+    messages = (
+        db.query(ConversationMessage)
+        .filter_by(conversation_id=conversation.id)
+        .order_by(ConversationMessage.id.asc())
+        .all()
+    )
+    history = []
+    for msg in messages:
+        if exclude_message_id is not None and msg.id == exclude_message_id:
+            continue
+        if not msg.text:
+            continue
+        if msg.direction == "inbound":
+            history.append({"role": "user", "content": f"Scammer: {msg.text}"})
+        else:
+            history.append({"role": "assistant", "content": msg.text})
+    return history[-14:]
+
+
+def tracker_due(db: Session, conversation: Conversation, inbound_text: str) -> bool:
+    """Decide if this turn should carry a tracked evidence link."""
+    links = db.query(TrackedLink).filter_by(conversation_id=conversation.id).all()
+    if len(links) >= settings.MAX_TRACKERS_PER_CONVERSATION:
+        return False
+    text = inbound_text or ""
+    if MEDIA_REQUEST_RE.search(text) and MEDIA_OBJECT_RE.search(text):
+        return True
+    thresholds = [4, 8]
+    next_index = len(links)
+    if next_index < len(thresholds) and (conversation.message_count or 0) >= thresholds[next_index]:
+        return True
+    return False
+
+
+def create_tracked_link(db: Session, conversation: Conversation, label: str = "photo request", kind: str = "photo") -> TrackedLink:
+    token = secrets.token_urlsafe(9).replace("-", "").replace("_", "")[:12]
+    link = TrackedLink(
+        token=token,
+        conversation_id=conversation.id,
+        kind=kind,
+        label=label,
+    )
+    db.add(link)
+    db.flush()
+    return link
+
+
+async def _send_reply(conversation: Conversation, reply: str, inbound_external_id: str) -> Optional[dict]:
+    if not photon_client.configured:
+        logger.warning("[HONEYPOT] Photon not configured; reply not sent to %s", conversation.peer_handle)
+        return None
+    try:
+        return await photon_client.send_text(
+            space_id=conversation.space_id,
+            sender_id=conversation.agent_id or "",
+            text=reply,
+            idempotency_key=f"reply-{inbound_external_id}"[:255],
+        )
+    except PhotonError as exc:
+        logger.error("[HONEYPOT] Photon send failed to %s: %s", conversation.peer_handle, exc)
+        return None
+
+
+async def _generate_persona_reply(
+    db: Session, conversation: Conversation, persona: Persona, inbound_text: str, inbound_message_id: int
+) -> str:
+    history = _conversation_history(db, conversation, exclude_message_id=inbound_message_id)
+    try:
+        reply = await generate_reply_with_prompt(inbound_text, build_system_prompt(persona), history)
+    except Exception as exc:
+        logger.error("[HONEYPOT] LLM reply failed: %s", exc)
+        reply = ""
+    reply = (reply or "").strip()
+    if not reply:
+        reply = persona.greeting or FALLBACK_REPLIES[conversation.message_count % len(FALLBACK_REPLIES)]
+    # Keep messages short and free of markdown bullets
+    reply = re.sub(r"^\s*[-*•]\s+", "", reply)
+    if len(reply) > 900:
+        reply = reply[:897].rstrip() + "..."
+    return reply
+
+
+async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
+    """Process one Photon event. Returns the conversation id when a message was handled."""
+    if not isinstance(event, dict) or event.get("type") != "message.received":
+        return None
+    if not settings.HONEYPOT_ENABLED:
+        return None
+
+    data = event.get("data") or {}
+    obj = data.get("object") or {}
+    platform = (obj.get("platform") or str(event.get("source") or "imessage").split(".")[0] or "imessage").lower()
+    if platform == "email":
+        return None
+    sent_by = obj.get("sentBy") or {}
+    received_by = obj.get("receivedBy") or {}
+    space = obj.get("space") or {}
+    if sent_by.get("kind") != "human":
+        return None
+    if received_by.get("kind") not in ("agent", "bot"):
+        return None
+    if space.get("kind") != "direct":
+        return None
+    space_id = space.get("id")
+    agent_id = received_by.get("id")
+    peer_handle = sent_by.get("handle") or ""
+    if not space_id or not agent_id or not peer_handle:
+        return None
+
+    message_id = obj.get("id") or event.get("id") or ""
+    duplicate = (
+        db.query(ConversationMessage)
+        .filter_by(external_id=message_id, direction="inbound")
+        .first()
+    ) if message_id else None
+    if duplicate:
+        return duplicate.conversation_id
+
+    parsed = parse_inbound_content(obj.get("content") or {})
+    if parsed is None:
+        return None
+    inbound_text, content_type, meta = parsed
+
+    now = datetime.now(timezone.utc)
+    conversation = (
+        db.query(Conversation)
+        .filter_by(channel=platform, space_id=space_id)
+        .order_by(Conversation.id.desc())
+        .first()
+    )
+    is_new = conversation is None
+    if is_new:
+        trusted = is_trusted_handle(db, peer_handle)
+        conversation = Conversation(
+            channel=platform,
+            space_id=space_id,
+            agent_id=agent_id,
+            peer_handle=peer_handle,
+            peer_user_id=sent_by.get("id"),
+            peer_display_name=(sent_by.get("metadata") or {}).get("displayName") if isinstance(sent_by.get("metadata"), dict) else None,
+            persona_key=None if trusted else settings.MESSAGING_PERSONA,
+            mode="trusted" if trusted else "honeypot",
+            status="active",
+            first_message_at=now,
+            last_message_at=now,
+            metadata_json={"platform": platform},
+        )
+        db.add(conversation)
+        db.flush()
+    else:
+        conversation.agent_id = agent_id
+        if sent_by.get("id"):
+            conversation.peer_user_id = sent_by.get("id")
+
+    trusted_now = conversation.mode == "trusted" or is_trusted_handle(db, peer_handle)
+    if trusted_now:
+        conversation.mode = "trusted"
+    elif conversation.mode == "trusted":
+        conversation.mode = "honeypot"
+
+    if is_new:
+        intel.register_contact(db, conversation)
+
+    inbound_message = ConversationMessage(
+        conversation_id=conversation.id,
+        direction="inbound",
+        sender_handle=peer_handle,
+        text=inbound_text,
+        content_type=content_type,
+        external_id=message_id or None,
+        meta=meta,
+        created_at=now,
+    )
+    db.add(inbound_message)
+    conversation.message_count = (conversation.message_count or 0) + 1
+    conversation.last_message_at = now
+    db.flush()
+
+    # Evidence extraction
+    if content_type in ("text", "group"):
+        intel.record_intel(db, conversation, inbound_text, source="inbound_message")
+    for att_id in meta.get("attachment_ids") or []:
+        kind = "voice_note" if content_type == "voice" else "attachment"
+        exists = (
+            db.query(IntelEntity)
+            .filter_by(conversation_id=conversation.id, kind=kind, value=att_id)
+            .first()
+        )
+        if not exists:
+            db.add(IntelEntity(
+                conversation_id=conversation.id, kind=kind, value=att_id,
+                raw_value=att_id, source="inbound_message", confidence=0.9,
+                notes=json_dumps_safe(obj.get("content")),
+            ))
+
+    # Scam scoring (known number + text heuristics)
+    score, category = intel.combined_scam_score(db, peer_handle, inbound_text)
+    if score > (conversation.scam_score or 0):
+        conversation.scam_score = score
+    if category and (not conversation.scam_type or score >= (conversation.scam_score or 0)):
+        conversation.scam_type = category
+    crossed_threshold = False
+    if score >= settings.HONEYPOT_SCORE_THRESHOLD and not conversation.is_scam:
+        conversation.is_scam = True
+        crossed_threshold = True
+    db.flush()
+    if crossed_threshold:
+        intel.register_contact(db, conversation, is_scam=True, scam_type=conversation.scam_type)
+
+    # --- Reply ---
+    if conversation.mode == "trusted":
+        reply_text = TRUSTED_REPLY
+    else:
+        persona = get_persona_for_conversation(db, conversation.persona_key)
+        if persona is None:
+            seed_personas(db)
+            persona = get_persona_for_conversation(db, conversation.persona_key)
+        if persona is None:
+            reply_text = FALLBACK_REPLIES[0]
+        else:
+            conversation.persona_key = persona.key
+            reply_text = await _generate_persona_reply(db, conversation, persona, inbound_text, inbound_message.id)
+            if tracker_due(db, conversation, inbound_text):
+                link = create_tracked_link(db, conversation, label=f"turn {conversation.message_count}")
+                reply_text = f"{reply_text.rstrip()} {TRACKER_SENTENCE.format(url=intel.build_tracked_url(link.token))}"
+                logger.info("[HONEYPOT] Dropped tracked link %s for conversation %s", link.token, conversation.id)
+
+    sent = await _send_reply(conversation, reply_text, message_id or f"msg{inbound_message.id}")
+    if sent is not None or not photon_client.configured:
+        outbound = ConversationMessage(
+            conversation_id=conversation.id,
+            direction="outbound",
+            sender_handle=None,
+            text=reply_text,
+            content_type="text",
+            external_id=(sent or {}).get("id") if isinstance(sent, dict) else None,
+            meta={"persona": conversation.persona_key, "mode": conversation.mode, "sent": sent is not None},
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(outbound)
+        conversation.message_count = (conversation.message_count or 0) + 1
+        conversation.last_message_at = outbound.created_at
+        db.flush()
+
+    db.commit()
+    logger.info(
+        "[HONEYPOT] %s/%s %s -> persona=%s mode=%s score=%.2f msgs=%s",
+        platform, conversation.id, peer_handle, conversation.persona_key,
+        conversation.mode, conversation.scam_score or 0.0, conversation.message_count,
+    )
+    return conversation.id
+
+
+def json_dumps_safe(value) -> Optional[str]:
+    try:
+        import json
+        return json.dumps(value)[:2000]
+    except Exception:
+        return None
+
+
+async def process_webhook_event_async(event_id: str) -> None:
+    """Background worker: load a stored webhook event and run the honeypot on it."""
+    db = SessionLocal()
+    try:
+        webhook_event = db.query(WebhookEvent).filter_by(event_id=event_id).first()
+        if not webhook_event:
+            return
+        try:
+            await handle_photon_event(db, webhook_event.payload_json or {})
+            webhook_event.processed = True
+            webhook_event.error = None
+        except Exception as exc:
+            logger.exception("[HONEYPOT] Event %s failed: %s", event_id, exc)
+            db.rollback()
+            webhook_event = db.query(WebhookEvent).filter_by(event_id=event_id).first()
+            if webhook_event:
+                webhook_event.error = str(exc)[:1000]
+        db.commit()
+    finally:
+        db.close()

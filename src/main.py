@@ -11,6 +11,9 @@ from .core.database import init_db
 from .core import scam_database
 from .core.database import SessionLocal
 from .api.routes import router
+from .api.messaging_routes import router as messaging_router
+from .api.admin_routes import router as admin_router
+from .messaging.personas import seed_personas
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
@@ -32,6 +35,8 @@ async def lifespan(app: FastAPI):
     try:
         result = scam_database.seed_database(db)
         logger.info("[STARTUP] Seed: %s", result)
+        persona_result = seed_personas(db)
+        logger.info("[STARTUP] Personas: %s", persona_result)
     finally:
         db.close()
     yield
@@ -62,6 +67,8 @@ app.add_middleware(
 app.mount("/dashboard", StaticFiles(directory=STATIC_DIR, html=True), name="dashboard")
 
 app.include_router(router)
+app.include_router(messaging_router)
+app.include_router(admin_router)
 
 
 @app.get("/")
@@ -84,6 +91,13 @@ async def root():
             "export_transcript": "GET /api/calls/{call_sid}/export",
             "bulk_import": "POST /api/scam-numbers/bulk-import",
             "scam_types": "GET /api/scam-types",
+            "photon_webhook": "POST /webhooks/photon",
+            "tracked_link": "GET /t/{token}",
+            "conversations": "GET /api/conversations",
+            "personas": "GET /api/personas",
+            "users": "GET /api/users",
+            "intel_pools": "GET /api/intel/pools",
+            "export_scammers_csv": "GET /api/export/scammers.csv",
         },
     }
 

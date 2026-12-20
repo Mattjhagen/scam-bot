@@ -1,76 +1,108 @@
-# ScamBot
+# ScamBot / PackieAI
 
-AI-powered scam call interception, time-wasting, and evidence collection.
-
-ScamBot answers suspected scam calls with a conversational AI persona (via Twilio
-Media Streams), transcribes the audio in real time, detects scam patterns, and
-records evidence (transcript, recording, confidence score) for reporting.
+AI-powered scam honeypot: answers scam calls and texts with funny personas, wastes
+scammers' time, and collects evidence (phone numbers, links, wallets, tracked-link
+locations, transcripts, audio) that the owner can export and send to authorities.
 
 ## Features
 
-- Twilio voice webhook with known-scam number detection
-- Real-time audio streaming + Whisper transcription
-- LLM-powered personas that waste scammers' time
-- Scam number database with seed data and user reports
-- REST API for call records, scam numbers, and reports
-- Dashboard SPA for reviewing calls and exporting transcripts
-- SMS notifications to the owner after calls
-- Docker + Compose deployment with Redis-backed rate limiting
+### Text honeypot (iMessage, WhatsApp, SMS via Photon)
+- Webhook `POST /webhooks/photon` receives Photon `message.received` events
+  (signed with Standard Webhooks; duplicate deliveries are ignored).
+- Every unknown sender is screened with a scam score (known scam numbers + scam
+  phrase heuristics). Likely scams go to an AI persona; registered users and
+  `PHOTON_TRUSTED_HANDLES` get a plain reply.
+- Personas live in the database and are editable from the dashboard (create,
+  edit, enable/disable, set default, delete). The hidden evidence-collection
+  mission is added to every persona prompt automatically.
+- Evidence extraction from every message: phone numbers, URLs, emails, BTC/ETH/
+  TRON wallets, Cash App tags, bank account + routing numbers, payment methods.
+- Tracked evidence links: when a scammer asks for a photo/card/statement (or at
+  set turns), the bot sends a short `/t/<token>` link. Opening it logs IP,
+  device/browser, language, referrer and coarse area (Cloudflare headers or
+  IP geolocation). Link-preview bots are flagged and kept out of location data.
+- Scammer pools: `GET /api/intel/pools` groups handles that share a link,
+  wallet, callback number, or the same opening script.
+- WhatsApp works through the same Photon project and handler. Connect WhatsApp
+  in the Photon dashboard and the same persona logic replies there.
 
-## Requirements
+### Voice honeypot (Twilio + STT + TTS)
+- `POST /telephony/voice` answers suspected scam calls, streams audio over
+  WebSocket, transcribes it, and lets a persona talk back (existing flow).
+- Speech-to-text: `STT_PROVIDER=local` (faster-whisper) or `openai` (hosted).
+- Text-to-speech: `TTS_PROVIDER=elevenlabs | polly | gtts | kokoro | piper`.
+- `POST /telephony/transfer` returns TwiML that dials `TRANSFER_NUMBER`
+  (second honeypot line or a human). Point a Twilio number's webhook here to
+  forward calls.
+- Dashboard audio export renders a conversation to audio with the configured
+  TTS provider, and inbound voice notes can be downloaded via
+  `GET /api/attachments/{attachment_id}`.
 
-- Python 3.9+
-- ffmpeg (for audio processing)
-- Twilio account + phone number
-- OpenAI API key (or compatible base URL)
-- Amazon Polly credentials (optional; falls back to gTTS)
+### Admin console (`/dashboard/`)
+- API-key login box (saved in the browser, sent as `X-API-Key`).
+- Overview stats, honeypot inbox with full transcript, evidence, tracked-link
+  hits, and persona switching per conversation.
+- Personas, users (add/remove), scam numbers, scammer pools, exports, and an
+  integration status page that shows what is configured (never shows secrets).
 
-## Quick start
+## Setup
 
 ```bash
-git clone https://github.com/Mattjhagen/scam-bot.git
-cd scam-bot
 cp .env.example .env
-# Edit .env with your Twilio, OpenAI, and AWS credentials
-python3 -m venv .venv
-source .venv/bin/activate
+# Fill in the values below, then:
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-# Initialize the database
-alembic upgrade head   # or let the app create tables on startup
-
 uvicorn src.main:app --host 0.0.0.0 --port 8000
 ```
 
-### Docker
+Open `http://localhost:8000/dashboard/` and enter your `API_KEY`.
 
-```bash
-cp .env.example .env
-# Edit .env with your credentials
-docker compose up --build
-```
+### 1. Texting: Photon (iMessage + WhatsApp)
+1. Create a project at https://app.photon.codes, connect iMessage (shared or
+   dedicated line) and send the agent number a message.
+2. Create a project API key (`pho_sk_...`) and set `PHOTON_API_KEY`,
+   `PHOTON_PROJECT_ID`.
+3. In **Webhooks**, add a destination: `https://<PUBLIC_HOST>/webhooks/photon`,
+   API version `2026-07-01`, event `message.received`. Save its `whsec_...`
+   signing secret as `PHOTON_WEBHOOK_SECRET`.
+4. For WhatsApp, connect WhatsApp in the same project. No code change is needed.
 
-## Environment variables
+### 2. Calling + texting on phone numbers: Twilio
+1. Buy a number in Twilio (https://console.twilio.com).
+2. Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`.
+3. On the number, set the Voice webhook to
+   `https://<PUBLIC_HOST>/telephony/voice` (POST).
+4. Optional: set `TRANSFER_NUMBER` and point a forwarding number's webhook to
+   `https://<PUBLIC_HOST>/telephony/transfer`.
 
-See `.env.example` for the full list. Required at minimum:
-- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`
-- `OPENAI_API_KEY`
-- `PUBLIC_HOST` (required when recording calls)
-- `OWNER_PHONE` (where SMS summaries are sent — never the scammer's number)
-- `API_KEY` (protects the `/api/*` endpoints)
+### 3. Voice API + TTS API
+- LLM + hosted transcription: `OPENAI_API_KEY` (set `STT_PROVIDER=openai` to
+  use the hosted speech-to-text API; `local` needs no key).
+- Natural TTS: `TTS_PROVIDER=elevenlabs`, `ELEVENLABS_API_KEY`,
+  `ELEVENLABS_VOICE_ID`. Free fallback: `TTS_PROVIDER=gtts`.
 
-## API
+### 4. Tracked links
+Set `PUBLIC_HOST` (public HTTPS domain or tunnel) so `/t/<token>` links are
+reachable. `GEOIP_ENABLED=true` adds coarse city/ISP info via ip-api.com.
 
-Endpoints are documented at `/docs` (disabled in production). Key routes:
+## API (API key via `X-API-Key`)
 
-- `POST /telephony/voice` — Twilio voice webhook
-- `WS /telephony/media-stream` — Twilio Media Streams audio
-- `POST /api/users` — register a user (API key required)
-- `POST /api/scam-reports` — submit a scam report (rate-limited, public)
-- `GET /api/scam-numbers` — list known scam numbers (API key required)
-- `GET /api/calls` — list intercepted calls (API key required)
-- `GET /api/calls/{call_sid}/export` — export a call transcript
-- `GET /health` — health check
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /webhooks/photon` | Photon events (signature verified) |
+| `GET /t/{token}`, `/t/{token}.png` | Tracked evidence link + pixel |
+| `GET/POST /api/personas`, `PATCH/DELETE /api/personas/{id}` | Manage personas |
+| `GET /api/users`, `POST /api/users`, `PATCH/DELETE /api/users/{id}` | Manage users |
+| `GET /api/conversations`, `GET/PATCH /api/conversations/{id}` | Inbox + persona switch |
+| `GET /api/intel`, `GET /api/intel/pools` | Evidence + scammer pools |
+| `GET /api/conversations/{id}/transcript.txt` | Transcript |
+| `GET /api/conversations/{id}/audio` | TTS audio of the conversation |
+| `GET /api/conversations/{id}/bundle.zip` | Evidence bundle for authorities |
+| `GET /api/export/scammers.csv` | CSV of scammers + evidence + locations |
+| `GET /api/attachments/{id}` | Download an inbound voice note / attachment |
+| `GET /api/integrations`, `GET /api/stats` | Setup status + counts |
+| `POST /telephony/voice`, `/telephony/transfer`, `/telephony/media-stream` | Twilio |
+| `GET /health` | Health check |
 
 ## Testing
 
@@ -79,14 +111,26 @@ pip install -e .[test]
 pytest
 ```
 
-## Production
+## Legal and safety
 
-- Set `ENV=production` and `DEBUG=false`.
-- Required secrets must be set in `.env`; `validate_startup()` fails fast if missing.
-- `/docs` and `/redoc` are disabled in production.
-- Use a production-grade database (PostgreSQL) via `DATABASE_URL` instead of SQLite.
-- Run behind a TLS-terminating reverse proxy; Twilio webhooks are signature-validated.
-- Rate limiting uses Redis when available, falling back to in-memory.
+- Only run this on numbers and channels you own. Recording calls and messages
+  can need consent from one or both parties depending on your state or country.
+  Check your local law before recording.
+- Never collect real card numbers, passwords, or victim identity documents.
+  The personas are instructed to give only fake details.
+- Tracked links log IP address and coarse location for evidence. Tell users
+  about this in your privacy policy before you release the app.
+- Evidence exports are for reports to authorities (e.g. FTC, IC3, local police).
+
+## Deployment (Dell R510 or free cloud VM)
+See [deploy/README.md](deploy/README.md) for the production Docker stack
+(app + Redis + automatic HTTPS with Caddy or Cloudflare Tunnel), a light
+requirements file for older CPUs, a systemd unit, and free-tier cloud options.
+
+## Roadmap
+- iOS and Android call-screening apps (screen calls on device, forward likely
+  scams to the ScamBot number, listen to recorded conversations in the app).
+- Public site and marketing campaign for PackieAI at https://packieai.help/.
 
 ## License
 

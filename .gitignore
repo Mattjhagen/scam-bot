@@ -12,3 +12,5 @@ data/
 .ruff_cache
 .idea
 .vscode
+
+.venv/

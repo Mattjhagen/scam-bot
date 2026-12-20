@@ -36,9 +36,20 @@ def pytest_configure(config):
 
 
 def pytest_runtest_teardown(item, nextitem):
-    from src.core.models import User, CallRecord, ScamReport, ScamNumber, Notification, UserNote
+    from src.core.models import (
+        User, CallRecord, ScamReport, ScamNumber, Notification, UserNote,
+        Persona, Conversation, ConversationMessage, IntelEntity, TrackedLink, TrackedHit, WebhookEvent,
+    )
+    from src.messaging.personas import seed_personas
     db = SessionLocal()
     try:
+        db.query(TrackedHit).delete()
+        db.query(TrackedLink).delete()
+        db.query(IntelEntity).delete()
+        db.query(ConversationMessage).delete()
+        db.query(Conversation).delete()
+        db.query(WebhookEvent).delete()
+        db.query(Persona).delete()
         db.query(UserNote).delete()
         db.query(Notification).delete()
         db.query(CallRecord).delete()
@@ -47,6 +58,7 @@ def pytest_runtest_teardown(item, nextitem):
         db.query(ScamNumber).delete()
         db.commit()
         scam_database.seed_database(db)
+        seed_personas(db)
         db.commit()
     finally:
         db.close()

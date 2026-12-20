@@ -1,0 +1,48 @@
+# Alternative to the Caddy stack for the R510 when your home internet blocks
+# ports 80/443. Cloudflare Tunnel makes an outbound connection, so no port
+# forwarding is needed and HTTPS is handled by Cloudflare.
+#
+# 1. Create a named tunnel at https://one.dash.cloudflare.com (Networks > Tunnels)
+#    Public hostname:  scam.yourdomain.com  ->  http://scam-bot:8000
+# 2. Put the tunnel token in .env as TUNNEL_TOKEN=...
+# 3. Run from the repo root:
+#    docker compose -f deploy/docker-compose.tunnel.yml --env-file .env up -d --build
+services:
+  scam-bot:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        REQUIREMENTS: ${REQUIREMENTS:-requirements-lite.txt}
+    env_file: ../.env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      DATABASE_URL: sqlite:////app/data/scam_bot.db
+      RECORDING_DIR: /app/data/recordings
+      EXPORT_DIR: /app/data/exports
+      ATTACHMENT_DIR: /app/data/attachments
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - scambot-data:/app/data
+    depends_on:
+      - redis
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Set TUNNEL_TOKEN in .env}
+    depends_on:
+      - scam-bot
+    restart: unless-stopped
+
+volumes:
+  scambot-data:

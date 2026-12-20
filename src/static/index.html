@@ -3,383 +3,779 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ScamBot Dashboard</title>
+    <title>ScamBot Console</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #e2e8f0; }
-        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
-        header { background: #1e293b; padding: 20px 30px; border-bottom: 2px solid #3b82f6; }
-        header h1 { color: #3b82f6; font-size: 1.8em; }
-        .tabs { display: flex; gap: 4px; margin-bottom: 20px; background: #1e293b; padding: 4px; border-radius: 8px; }
-        .tab { padding: 12px 24px; background: #334155; border: none; color: #cbd5e1; cursor: pointer; border-radius: 6px; font-size: 14px; transition: all 0.2s; }
+        .container { max-width: 1280px; margin: 0 auto; padding: 20px; }
+        header { background: #1e293b; padding: 16px 30px; border-bottom: 2px solid #3b82f6; }
+        .header-inner { max-width: 1280px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+        header h1 { color: #3b82f6; font-size: 1.6em; }
+        header p { color: #64748b; margin-top: 2px; font-size: 13px; }
+        .key-box { display: flex; gap: 8px; align-items: center; }
+        .key-box input { padding: 8px 12px; border: 1px solid #334155; border-radius: 6px; background: #0f172a; color: #e2e8f0; width: 220px; font-size: 13px; }
+        .tabs { display: flex; gap: 4px; margin-bottom: 20px; background: #1e293b; padding: 4px; border-radius: 8px; flex-wrap: wrap; }
+        .tab { padding: 10px 18px; background: #334155; border: none; color: #cbd5e1; cursor: pointer; border-radius: 6px; font-size: 14px; }
         .tab:hover { background: #475569; }
         .tab.active { background: #3b82f6; color: #0f172a; font-weight: 600; }
         .tab-content { display: none; }
         .tab-content.active { display: block; }
         .card { background: #1e293b; border-radius: 10px; padding: 20px; margin-bottom: 16px; border: 1px solid #334155; }
-        .card h2 { color: #3b82f6; margin-bottom: 16px; font-size: 1.2em; }
+        .card h2 { color: #3b82f6; margin-bottom: 14px; font-size: 1.15em; }
+        .card h3 { color: #93c5fd; margin: 14px 0 8px; font-size: 0.95em; text-transform: uppercase; letter-spacing: 0.5px; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid #334155; }
-        th { color: #94a3b8; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; }
-        td { color: #e2e8f0; }
-        .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; font-size: 14px; vertical-align: top; }
+        th { color: #94a3b8; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+        .badge { display: inline-block; padding: 3px 9px; border-radius: 12px; font-size: 12px; font-weight: 600; }
         .badge-scam { background: #ef4444; color: #fff; }
         .badge-safe { background: #22c55e; color: #0f172a; }
-        .badge-pending { background: #f59e0b; color: #0f172a; }
-        .badge-known { background: #ef4444; color: #fff; }
-        .btn { padding: 10px 20px; background: #3b82f6; color: #0f172a; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; transition: all 0.2s; }
-        .btn:hover { background: #60a5fa; transform: translateY(-1px); }
+        .badge-muted { background: #334155; color: #cbd5e1; }
+        .badge-ch { background: #1d4ed8; color: #dbeafe; }
+        .btn { padding: 8px 16px; background: #3b82f6; color: #0f172a; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
+        .btn:hover { background: #60a5fa; }
+        .btn-sm { padding: 5px 10px; font-size: 12px; }
         .btn-danger { background: #ef4444; color: #fff; }
         .btn-danger:hover { background: #f87171; }
-        .form-row { display: flex; gap: 12px; margin-bottom: 12px; }
-        .form-row input { flex: 1; padding: 10px 14px; border: 1px solid #334155; border-radius: 6px; background: #0f172a; color: #e2e8f0; font-size: 14px; }
-        .form-row input:focus { outline: none; border-color: #3b82f6; }
-        .form-row textarea { flex: 1; padding: 10px 14px; border: 1px solid #334155; border-radius: 6px; background: #0f172a; color: #e2e8f0; font-size: 14px; resize: vertical; min-height: 80px; }
-        .stat { text-align: center; padding: 16px; }
-        .stat .value { font-size: 2em; font-weight: 700; color: #3b82f6; }
-        .stat .label { font-size: 13px; color: #94a3b8; margin-top: 4px; }
-        .transcript { background: #0f172a; border-radius: 8px; padding: 16px; font-family: 'Monaco', 'Fira Code', monospace; font-size: 13px; line-height: 1.6; max-height: 400px; overflow-y: auto; white-space: pre-wrap; }
-        .scammer { color: #ef4444; }
-        .ai { color: #3b82f6; }
-        .search-box { padding: 10px 14px; border: 1px solid #334155; border-radius: 6px; background: #0f172a; color: #e2e8f0; width: 300px; font-size: 14px; }
-        .toast { position: fixed; bottom: 20px; right: 20px; background: #1e293b; border: 1px solid #334155; padding: 16px 24px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+        .btn-ghost { background: #334155; color: #e2e8f0; }
+        .btn-ghost:hover { background: #475569; }
+        .form-row { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+        .form-row input, .form-row select, .form-row textarea { flex: 1; min-width: 160px; padding: 9px 12px; border: 1px solid #334155; border-radius: 6px; background: #0f172a; color: #e2e8f0; font-size: 14px; font-family: inherit; }
+        .form-row textarea { min-height: 110px; resize: vertical; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 20px; }
+        .stat { text-align: center; padding: 16px; background: #1e293b; border: 1px solid #334155; border-radius: 10px; }
+        .stat .value { font-size: 1.9em; font-weight: 700; color: #3b82f6; }
+        .stat .label { font-size: 12px; color: #94a3b8; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.4px; }
+        .empty-state { text-align: center; padding: 30px; color: #64748b; }
+        .search-box { padding: 9px 12px; border: 1px solid #334155; border-radius: 6px; background: #0f172a; color: #e2e8f0; width: 260px; font-size: 14px; }
+        .toast { position: fixed; bottom: 20px; right: 20px; background: #1e293b; border: 1px solid #334155; padding: 14px 20px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); z-index: 100; max-width: 360px; }
         .toast.success { border-left: 4px solid #22c55e; }
         .toast.error { border-left: 4px solid #ef4444; }
-        .hidden { display: none; }
-        .empty-state { text-align: center; padding: 40px; color: #64748b; }
-        .confidence-bar { width: 60px; height: 8px; background: #334155; border-radius: 4px; overflow: hidden; display: inline-block; }
-        .confidence-fill { height: 100%; background: linear-gradient(90deg, #ef4444, #f59e0b, #22c55e); }
+        .hidden { display: none !important; }
+        .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+        .spread { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+        .muted { color: #94a3b8; font-size: 13px; }
+        .modal-backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.8); display: none; z-index: 50; overflow-y: auto; padding: 24px 12px; }
+        .modal-backdrop.open { display: block; }
+        .modal { max-width: 960px; margin: 0 auto; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 22px; }
+        .chat { background: #0f172a; border-radius: 8px; padding: 14px; max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+        .bubble { max-width: 82%; padding: 8px 12px; border-radius: 12px; font-size: 14px; white-space: pre-wrap; line-height: 1.4; }
+        .bubble.in { align-self: flex-start; background: #334155; }
+        .bubble.out { align-self: flex-end; background: #1d4ed8; color: #eff6ff; }
+        .bubble .who { display: block; font-size: 11px; opacity: 0.7; margin-bottom: 2px; }
+        .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .chip { background: #0f172a; border: 1px solid #334155; border-radius: 14px; padding: 4px 10px; font-size: 12px; }
+        .chip b { color: #93c5fd; font-weight: 600; }
+        .integration { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid #334155; align-items: center; flex-wrap: wrap; }
+        code { background: #0f172a; padding: 1px 5px; border-radius: 4px; font-size: 12px; color: #93c5fd; }
+        a.link { color: #60a5fa; text-decoration: none; }
+        a.link:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
-    <header>
-        <div class="container">
-            <h1>ScamBot Dashboard</h1>
-            <p style="color: #64748b; margin-top: 4px;">Intercept scams, waste their time, collect evidence</p>
+<header>
+    <div class="header-inner">
+        <div>
+            <h1>ScamBot Console</h1>
+            <p>Honeypot inbox, personas, evidence and exports for iMessage, WhatsApp and calls</p>
         </div>
-    </header>
-
-    <div class="container">
-        <div class="tabs">
-            <div class="tab active" onclick="showTab('overview')">Overview</div>
-            <div class="tab" onclick="showTab('calls')">Call Records</div>
-            <div class="tab" onclick="showTab('scam-numbers')">Scam Numbers</div>
-            <div class="tab" onclick="showTab('report')">Report Scam Number</div>
+        <div class="key-box">
+            <input type="password" id="api-key" placeholder="API key (X-API-Key)" autocomplete="off">
+            <button class="btn btn-sm" onclick="saveKey()">Save key</button>
         </div>
+    </div>
+</header>
 
-        <div id="overview" class="tab-content active">
-            <div style="display: flex; gap: 16px; margin-bottom: 24px;">
-                <div class="card" style="flex: 1;">
-                    <div class="stat">
-                        <div class="value" id="total-calls">0</div>
-                        <div class="label">Total Calls Intercepted</div>
-                    </div>
-                </div>
-                <div class="card" style="flex: 1;">
-                    <div class="stat">
-                        <div class="value" id="scam-calls">0</div>
-                        <div class="label">Scam Calls Detected</div>
-                    </div>
-                </div>
-                <div class="card" style="flex: 1;">
-                    <div class="stat">
-                        <div class="value" id="known-numbers">0</div>
-                        <div class="label">Known Scam Numbers</div>
-                    </div>
-                </div>
-            </div>
-            <div class="card">
-                <h2>Recent Activity</h2>
-                <div id="recent-activity">
-                    <div class="empty-state">Loading...</div>
-                </div>
-            </div>
+<div class="container">
+    <div class="tabs">
+        <button class="tab active" onclick="showTab('overview', this)">Overview</button>
+        <button class="tab" onclick="showTab('inbox', this)">Inbox</button>
+        <button class="tab" onclick="showTab('personas', this)">Personas</button>
+        <button class="tab" onclick="showTab('users', this)">Users</button>
+        <button class="tab" onclick="showTab('scam-numbers', this)">Scam Numbers</button>
+        <button class="tab" onclick="showTab('pools', this)">Pools</button>
+        <button class="tab" onclick="showTab('export', this)">Export</button>
+        <button class="tab" onclick="showTab('setup', this)">Setup</button>
+        <button class="tab" onclick="showTab('report', this)">Report</button>
+    </div>
+
+    <!-- Overview -->
+    <div id="overview" class="tab-content active">
+        <div class="stats" id="stats-grid">
+            <div class="stat"><div class="value" id="st-conversations">-</div><div class="label">Conversations</div></div>
+            <div class="stat"><div class="value" id="st-scams">-</div><div class="label">Scam Conversations</div></div>
+            <div class="stat"><div class="value" id="st-intel">-</div><div class="label">Evidence Items</div></div>
+            <div class="stat"><div class="value" id="st-hits">-</div><div class="label">Tracked Link Opens</div></div>
+            <div class="stat"><div class="value" id="st-personas">-</div><div class="label">Personas</div></div>
+            <div class="stat"><div class="value" id="st-users">-</div><div class="label">Users</div></div>
         </div>
-
-        <div id="calls" class="tab-content">
-            <div class="card">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                    <h2>Call Records</h2>
-                    <input type="text" class="search-box" placeholder="Search calls..." onkeyup="filterCalls()">
-                </div>
-                <table id="calls-table">
-                    <thead>
-                        <tr>
-                            <th>Time</th>
-                            <th>From</th>
-                            <th>Status</th>
-                            <th>Scam?</th>
-                            <th>Confidence</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="calls-body">
-                        <tr><td colspan="6" class="empty-state">Loading...</td></tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <div id="scam-numbers" class="tab-content">
-            <div class="card">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                    <h2>Known Scam Numbers</h2>
-                    <input type="text" class="search-box" placeholder="Search numbers..." onkeyup="filterScamNumbers()">
-                </div>
-                <table id="scam-numbers-table">
-                    <thead>
-                        <tr>
-                            <th>Phone Number</th>
-                            <th>Name</th>
-                            <th>Type</th>
-                            <th>Confidence</th>
-                            <th>Reports</th>
-                            <th>Last Seen</th>
-                        </tr>
-                    </thead>
-                    <tbody id="scam-numbers-body">
-                        <tr><td colspan="6" class="empty-state">Loading...</td></tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <div id="report" class="tab-content">
-            <div class="card">
-                <h2>Report a Scam Number</h2>
-                <form id="report-form">
-                    <div class="form-row">
-                        <input type="tel" id="report-phone" placeholder="Phone Number (e.g. +15551234567)" required>
-                    </div>
-                    <div class="form-row">
-                        <select id="report-type" style="padding: 10px; border-radius: 6px; background: #0f172a; color: #e2e8f0; border: 1px solid #334155; width: 100%; font-size: 14px;">
-                            <option value="general">General Scam</option>
-                            <option value="tech_support">Tech Support</option>
-                            <option value="lottery">Lottery/Sweepstakes</option>
-                            <option value="government">Government Impersonation</option>
-                            <option value="bank_fraud">Bank Fraud</option>
-                            <option value="romance">Romance Scam</option>
-                            <option value="investment">Investment Scam</option>
-                            <option value="business_email">Business Email Compromise</option>
-                        </select>
-                    </div>
-                    <div class="form-row">
-                        <textarea id="report-notes" placeholder="Additional notes (optional)"></textarea>
-                    </div>
-                    <button type="submit" class="btn">Submit Report</button>
-                </form>
-            </div>
-        </div>
-
-        <div id="call-modal" class="card" style="position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 800px; width: 90%; display: none;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                <h2 id="modal-title">Call Details</h2>
-                <button onclick="closeModal()" style="background: none; border: none; color: #94a3b8; font-size: 20px; cursor: pointer;">&times;</button>
-            </div>
-            <div id="modal-body"></div>
+        <div class="card">
+            <div class="spread"><h2>Recent Conversations</h2><button class="btn btn-sm btn-ghost" onclick="loadOverview()">Refresh</button></div>
+            <table>
+                <thead><tr><th>Last activity</th><th>Channel</th><th>Scammer handle</th><th>Persona</th><th>Score</th><th>Msgs</th><th>Hits</th><th></th></tr></thead>
+                <tbody id="recent-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody>
+            </table>
         </div>
     </div>
 
-    <div id="toast"></div>
+    <!-- Inbox -->
+    <div id="inbox" class="tab-content">
+        <div class="card">
+            <div class="spread">
+                <h2>Honeypot Inbox</h2>
+                <div class="row">
+                    <input type="text" class="search-box" id="inbox-search" placeholder="Filter by handle, channel, persona..." oninput="renderConversations()">
+                    <button class="btn btn-sm btn-ghost" onclick="loadConversations()">Refresh</button>
+                </div>
+            </div>
+            <table>
+                <thead><tr><th>Last activity</th><th>Channel</th><th>Scammer handle</th><th>Persona</th><th>Score</th><th>Scam?</th><th>Msgs</th><th>Evidence</th><th>Hits</th><th></th></tr></thead>
+                <tbody id="inbox-body"><tr><td colspan="10" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
 
-    <script>
-        async function api(path, options = {}) {
-            const response = await fetch(path, options);
-            if (!response.ok) {
-                const text = await response.text();
-                throw new Error(text || response.statusText);
-            }
-            return response.json();
+    <!-- Personas -->
+    <div id="personas" class="tab-content">
+        <div class="card">
+            <h2 id="persona-form-title">New Persona</h2>
+            <input type="hidden" id="persona-id">
+            <div class="form-row">
+                <input type="text" id="persona-key" placeholder="key (lowercase, e.g. grumpy_farmer)">
+                <input type="text" id="persona-name" placeholder="Display name">
+                <input type="text" id="persona-greeting" placeholder="Greeting line (optional)">
+                <input type="text" id="persona-voice" placeholder="Voice id (optional)">
+            </div>
+            <div class="form-row">
+                <textarea id="persona-prompt" placeholder="System prompt: who the persona is, how they talk, what they never do. The honeypot evidence-collection rules are added automatically."></textarea>
+            </div>
+            <div class="form-row" style="align-items:center">
+                <label class="muted"><input type="checkbox" id="persona-active" checked> Active</label>
+                <label class="muted"><input type="checkbox" id="persona-default"> Default persona</label>
+                <button class="btn" onclick="savePersona()">Save Persona</button>
+                <button class="btn btn-ghost" onclick="resetPersonaForm()">Clear</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Personas</h2>
+            <table>
+                <thead><tr><th>Key</th><th>Name</th><th>Status</th><th>Updated</th><th>Actions</th></tr></thead>
+                <tbody id="personas-body"><tr><td colspan="5" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Users -->
+    <div id="users" class="tab-content">
+        <div class="card">
+            <h2>Add User</h2>
+            <p class="muted" style="margin-bottom:10px">Registered phone numbers are trusted on the honeypot line. They get a plain reply instead of a persona.</p>
+            <div class="form-row">
+                <input type="tel" id="user-phone" placeholder="+15551234567">
+                <input type="text" id="user-name" placeholder="Name">
+                <input type="email" id="user-email" placeholder="Email (optional)">
+                <button class="btn" onclick="addUser()">Add User</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Users</h2>
+            <table>
+                <thead><tr><th>Phone</th><th>Name</th><th>Email</th><th>Notifications</th><th>Added</th><th>Actions</th></tr></thead>
+                <tbody id="users-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Scam Numbers -->
+    <div id="scam-numbers" class="tab-content">
+        <div class="card">
+            <div class="spread">
+                <h2>Known Scam Numbers</h2>
+                <input type="text" class="search-box" id="numbers-search" placeholder="Search numbers..." oninput="renderScamNumbers()">
+            </div>
+            <table>
+                <thead><tr><th>Phone Number</th><th>Name</th><th>Type</th><th>Confidence</th><th>Blocked</th><th>Reports</th><th>Last Seen</th></tr></thead>
+                <tbody id="numbers-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Pools -->
+    <div id="pools" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Scammer Pools</h2><button class="btn btn-sm btn-ghost" onclick="loadPools()">Refresh</button></div>
+            <p class="muted">Numbers and handles linked by a shared link, wallet, callback number or the same opening script.</p>
+            <h3>Shared indicators</h3>
+            <div id="pools-clusters"><div class="empty-state">Loading...</div></div>
+            <h3>Same opening script</h3>
+            <div id="pools-scripts"><div class="empty-state">Loading...</div></div>
+        </div>
+    </div>
+
+    <!-- Export -->
+    <div id="export" class="tab-content">
+        <div class="card">
+            <h2>Evidence Exports</h2>
+            <p class="muted" style="margin-bottom:12px">CSV of scammers with handles, phone numbers, links, wallets, payment methods, tracked-link locations and audio links. Send a bundle ZIP to authorities for one conversation.</p>
+            <div class="row" style="margin-bottom:12px">
+                <label class="muted"><input type="checkbox" id="export-all"> Include conversations that are not marked as scam yet</label>
+            </div>
+            <div class="row">
+                <button class="btn" onclick="downloadScammersCsv()">Download scammers.csv</button>
+                <button class="btn btn-ghost" onclick="loadConversations(true)">Refresh conversation list</button>
+            </div>
+            <h3>Per-conversation bundles</h3>
+            <table>
+                <thead><tr><th>Conversation</th><th>Handle</th><th>Scam?</th><th>Transcript</th><th>Audio (TTS)</th><th>Bundle ZIP</th></tr></thead>
+                <tbody id="export-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Setup -->
+    <div id="setup" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Integrations</h2><button class="btn btn-sm btn-ghost" onclick="loadIntegrations()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Keys are set as project secrets or in <code>.env</code>. This page only shows whether each service is configured; it never shows secret values.</p>
+            <div id="integrations-body"><div class="empty-state">Loading...</div></div>
+        </div>
+        <div class="card">
+            <h2>Webhook URLs for your providers</h2>
+            <p class="muted" style="margin-bottom:8px">Photon (iMessage / WhatsApp): set this as the webhook destination URL for <code>message.received</code>:</p>
+            <div class="chips"><span class="chip">POST <b id="hook-photon">/webhooks/photon</b></span></div>
+            <p class="muted" style="margin:12px 0 8px">Twilio (calls / SMS): voice webhook, media stream and call transfer:</p>
+            <div class="chips">
+                <span class="chip">POST <b>/telephony/voice</b></span>
+                <span class="chip">WSS <b>/telephony/media-stream</b></span>
+                <span class="chip">POST <b>/telephony/transfer</b></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Report -->
+    <div id="report" class="tab-content">
+        <div class="card">
+            <h2>Report a Scam Number</h2>
+            <p class="muted" style="margin-bottom:10px">Public form. No API key needed.</p>
+            <div class="form-row"><input type="tel" id="report-phone" placeholder="Phone Number (e.g. +15551234567)"></div>
+            <div class="form-row">
+                <select id="report-type">
+                    <option value="general">General Scam</option>
+                    <option value="tech_support">Tech Support</option>
+                    <option value="lottery">Lottery/Sweepstakes</option>
+                    <option value="government">Government Impersonation</option>
+                    <option value="bank_fraud">Bank Fraud</option>
+                    <option value="romance">Romance Scam</option>
+                    <option value="investment">Investment Scam</option>
+                    <option value="business_email">Business Email Compromise</option>
+                </select>
+            </div>
+            <div class="form-row"><textarea id="report-notes" placeholder="Additional notes (optional)"></textarea></div>
+            <button class="btn" onclick="submitReport()">Submit Report</button>
+        </div>
+    </div>
+</div>
+
+<!-- Conversation modal -->
+<div class="modal-backdrop" id="conv-modal">
+    <div class="modal">
+        <div class="spread">
+            <h2 id="modal-title">Conversation</h2>
+            <button class="btn btn-sm btn-ghost" onclick="closeModal()">Close</button>
+        </div>
+        <div id="modal-body"></div>
+    </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>
+const state = {
+    apiKey: localStorage.getItem('scambot_api_key') || '',
+    conversations: [],
+    personas: [],
+    numbers: [],
+    currentConversation: null,
+};
+
+function esc(value) {
+    return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function showToast(message, type) {
+    const toast = document.getElementById('toast');
+    toast.textContent = message;
+    toast.className = 'toast ' + (type || 'success');
+    setTimeout(() => toast.classList.add('hidden'), 3500);
+}
+
+function saveKey() {
+    state.apiKey = document.getElementById('api-key').value.trim();
+    localStorage.setItem('scambot_api_key', state.apiKey);
+    showToast('API key saved');
+    loadOverview();
+}
+
+async function api(path, options) {
+    options = options || {};
+    const headers = Object.assign({}, options.headers || {});
+    if (state.apiKey) headers['X-API-Key'] = state.apiKey;
+    if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, Object.assign({}, options, { headers }));
+    if (!response.ok) {
+        if (response.status === 403) throw new Error('API key missing or wrong. Enter your API key at the top right.');
+        let detail = response.statusText;
+        try { const data = await response.json(); detail = data.detail || detail; } catch (e) {}
+        throw new Error(detail || ('HTTP ' + response.status));
+    }
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) return response.json();
+    return response.text();
+}
+
+async function downloadFile(path, filename) {
+    try {
+        const headers = {};
+        if (state.apiKey) headers['X-API-Key'] = state.apiKey;
+        const response = await fetch(path, { headers });
+        if (!response.ok) {
+            let detail = response.statusText;
+            try { const data = await response.json(); detail = data.detail || detail; } catch (e) {}
+            throw new Error(detail || ('HTTP ' + response.status));
         }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (err) {
+        showToast('Download failed: ' + err.message, 'error');
+    }
+}
 
-        function showToast(message, type = 'success') {
-            const toast = document.getElementById('toast');
-            toast.textContent = message;
-            toast.className = 'toast ' + type;
-            toast.classList.remove('hidden');
-            setTimeout(() => toast.classList.add('hidden'), 3000);
+function showTab(name, el) {
+    document.querySelectorAll('.tab-content').forEach(n => n.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(n => n.classList.remove('active'));
+    document.getElementById(name).classList.add('active');
+    if (el) el.classList.add('active');
+    if (name === 'overview') loadOverview();
+    if (name === 'inbox') loadConversations();
+    if (name === 'personas') loadPersonas();
+    if (name === 'users') loadUsers();
+    if (name === 'scam-numbers') loadScamNumbers();
+    if (name === 'pools') loadPools();
+    if (name === 'export') loadConversations(true);
+    if (name === 'setup') loadIntegrations();
+}
+
+function fmtDate(value) {
+    if (!value) return '-';
+    try { return new Date(value).toLocaleString(); } catch (e) { return value; }
+}
+
+function scoreBadge(score) {
+    const pct = Math.round((score || 0) * 100);
+    const cls = (score || 0) >= 0.4 ? 'badge-scam' : 'badge-muted';
+    return '<span class="badge ' + cls + '">' + pct + '%</span>';
+}
+
+function channelBadge(channel) {
+    return '<span class="badge badge-ch">' + esc(channel) + '</span>';
+}
+
+// --- Overview ---
+async function loadOverview() {
+    try {
+        const stats = await api('/api/stats');
+        document.getElementById('st-conversations').textContent = stats.conversations;
+        document.getElementById('st-scams').textContent = stats.scam_conversations;
+        document.getElementById('st-intel').textContent = stats.intel_entities;
+        document.getElementById('st-hits').textContent = stats.tracked_hits;
+        document.getElementById('st-personas').textContent = stats.personas;
+        document.getElementById('st-users').textContent = stats.users;
+    } catch (err) { showToast(err.message, 'error'); }
+    try {
+        const data = await api('/api/conversations?limit=8');
+        const tbody = document.getElementById('recent-body');
+        if (!data.items.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No conversations yet. Text your Photon number to start.</td></tr>';
+            return;
         }
+        tbody.innerHTML = data.items.map(c => '<tr>' +
+            '<td>' + esc(fmtDate(c.last_message_at)) + '</td>' +
+            '<td>' + channelBadge(c.channel) + '</td>' +
+            '<td>' + esc(c.peer_handle) + '</td>' +
+            '<td>' + esc(c.persona_key || c.mode || '-') + '</td>' +
+            '<td>' + scoreBadge(c.scam_score) + '</td>' +
+            '<td>' + c.message_count + '</td>' +
+            '<td>' + c.tracked_hits + '</td>' +
+            '<td><button class="btn btn-sm" onclick="openConversation(' + c.id + ')">View</button></td>' +
+            '</tr>').join('');
+    } catch (err) {
+        document.getElementById('recent-body').innerHTML = '<tr><td colspan="8" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
 
-        function showTab(tabName) {
-            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
-            document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
-            document.getElementById(tabName).classList.add('active');
-            event.currentTarget.classList.add('active');
-            if (tabName === 'calls') loadCalls();
-            if (tabName === 'scam-numbers') loadScamNumbers();
-            if (tabName === 'overview') loadOverview();
-        }
+// --- Inbox ---
+async function loadConversations(forExport) {
+    try {
+        const data = await api('/api/conversations?limit=200');
+        state.conversations = data.items;
+        if (forExport) renderExportList(); else renderConversations();
+    } catch (err) {
+        showToast(err.message, 'error');
+        const target = forExport ? 'export-body' : 'inbox-body';
+        const cols = forExport ? 6 : 10;
+        document.getElementById(target).innerHTML = '<tr><td colspan="' + cols + '" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
 
-        async function loadOverview() {
-            try {
-                const [calls, numbers] = await Promise.all([
-                    api('/api/calls'),
-                    api('/api/scam-numbers')
-                ]);
-                const scamCalls = calls.filter(c => c.scam_detected).length;
-                document.getElementById('total-calls').textContent = calls.length;
-                document.getElementById('scam-calls').textContent = scamCalls;
-                document.getElementById('known-numbers').textContent = numbers.length;
+function renderConversations() {
+    const q = (document.getElementById('inbox-search').value || '').toLowerCase();
+    const rows = state.conversations.filter(c =>
+        !q || (c.peer_handle || '').toLowerCase().includes(q) || (c.channel || '').toLowerCase().includes(q) ||
+        (c.persona_key || '').toLowerCase().includes(q));
+    const tbody = document.getElementById('inbox-body');
+    if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="empty-state">No conversations match.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = rows.map(c => '<tr>' +
+        '<td>' + esc(fmtDate(c.last_message_at)) + '</td>' +
+        '<td>' + channelBadge(c.channel) + '</td>' +
+        '<td>' + esc(c.peer_handle) + '<div class="muted">' + esc(c.last_message_preview || '') + '</div></td>' +
+        '<td>' + esc(c.persona_key || '-') + (c.mode === 'trusted' ? ' <span class="badge badge-safe">trusted</span>' : '') + '</td>' +
+        '<td>' + scoreBadge(c.scam_score) + '</td>' +
+        '<td>' + (c.is_scam ? '<span class="badge badge-scam">scam</span>' : '<span class="badge badge-muted">unclear</span>') + '</td>' +
+        '<td>' + c.message_count + '</td>' +
+        '<td>' + c.intel_count + '</td>' +
+        '<td>' + c.tracked_hits + '</td>' +
+        '<td><button class="btn btn-sm" onclick="openConversation(' + c.id + ')">View</button></td>' +
+        '</tr>').join('');
+}
 
-                const activity = document.getElementById('recent-activity');
-                if (calls.length === 0) {
-                    activity.innerHTML = '<div class="empty-state">No calls yet.</div>';
-                } else {
-                    const recent = calls.slice(0, 5).map(c => {
-                        const badge = c.scam_detected
-                            ? '<span class="badge badge-scam">SCAM</span>'
-                            : '<span class="badge badge-safe">Safe</span>';
-                        const time = new Date(c.started_at).toLocaleString();
-                        return `<div style="padding: 10px 0; border-bottom: 1px solid #334155;">
-                            <div style="display: flex; justify-content: space-between;">
-                                <span>${time}</span>${badge}
-                            </div>
-                            <div style="color: #94a3b8; font-size: 13px; margin-top: 4px;">${c.from_number}</div>
-                        </div>`;
-                    }).join('');
-                    activity.innerHTML = recent;
-                }
-            } catch (err) {
-                showToast('Failed to load overview: ' + err.message, 'error');
-            }
-        }
+function renderExportList() {
+    const tbody = document.getElementById('export-body');
+    if (!state.conversations.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No conversations yet.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = state.conversations.map(c => '<tr>' +
+        '<td>#' + c.id + '</td>' +
+        '<td>' + esc(c.peer_handle) + '</td>' +
+        '<td>' + (c.is_scam ? '<span class="badge badge-scam">yes</span>' : '<span class="badge badge-muted">no</span>') + '</td>' +
+        '<td><button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/conversations/' + c.id + '/transcript.txt\', \'conversation_' + c.id + '.txt\')">Transcript</button></td>' +
+        '<td><button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/conversations/' + c.id + '/audio\', \'conversation_' + c.id + '.mp3\')">Audio</button></td>' +
+        '<td><button class="btn btn-sm" onclick="downloadFile(\'/api/conversations/' + c.id + '/bundle.zip\', \'bundle_' + c.id + '.zip\')">Bundle</button></td>' +
+        '</tr>').join('');
+}
 
-        let allCalls = [];
+async function downloadScammersCsv() {
+    const includeAll = document.getElementById('export-all').checked ? '?include_all=true' : '';
+    await downloadFile('/api/export/scammers.csv' + includeAll, 'scammers.csv');
+}
 
-        async function loadCalls() {
-            try {
-                allCalls = await api('/api/calls');
-                renderCalls(allCalls);
-            } catch (err) {
-                showToast('Failed to load calls: ' + err.message, 'error');
-            }
-        }
+// --- Conversation modal ---
+async function openConversation(id) {
+    try {
+        const [conv, personasData] = await Promise.all([
+            api('/api/conversations/' + id),
+            api('/api/personas').catch(() => ({ items: [] })),
+        ]);
+        state.currentConversation = conv;
+        state.personas = Array.isArray(personasData) ? personasData : (personasData.items || []);
+        document.getElementById('modal-title').textContent = 'Conversation #' + conv.id + ' - ' + conv.peer_handle;
+        const messages = conv.messages.map(m =>
+            '<div class="bubble ' + (m.direction === 'inbound' ? 'in' : 'out') + '">' +
+            '<span class="who">' + (m.direction === 'inbound' ? 'Scammer' : 'Bot') + ' - ' + esc(fmtDate(m.created_at)) + '</span>' +
+            esc(m.text || '[no text]') + '</div>').join('');
+        const intel = conv.intel.length ? conv.intel.map(e =>
+            '<span class="chip"><b>' + esc(e.kind) + '</b> ' + esc(e.value) + '</span>').join('')
+            : '<span class="muted">No evidence extracted yet.</span>';
+        const links = conv.tracked_links.length ? conv.tracked_links.map(l =>
+            '<div style="margin-top:8px"><div class="row"><span class="chip"><b>' + esc(l.kind) + '</b> ' + esc(l.url) + '</span>' +
+            '<span class="muted">' + l.hit_count + ' hit(s)</span></div>' +
+            (l.hits.length ? '<table style="margin-top:6px"><thead><tr><th>When</th><th>IP</th><th>Area</th><th>ISP</th><th>Type</th><th>Bot?</th></tr></thead><tbody>' +
+                l.hits.map(h => '<tr><td>' + esc(fmtDate(h.created_at)) + '</td><td>' + esc(h.ip || '-') + '</td>' +
+                    '<td>' + esc([h.city, h.region, h.country].filter(Boolean).join(', ') || '-') + '</td>' +
+                    '<td>' + esc(h.isp || '-') + '</td><td>' + esc(h.hit_type) + '</td>' +
+                    '<td>' + (h.is_bot ? 'yes' : 'no') + '</td></tr>').join('') + '</tbody></table>'
+                : '<div class="muted">No opens yet. Link preview bots are flagged separately.</div>') + '</div>').join('')
+            : '<span class="muted">No tracked links sent.</span>';
+        const personaOptions = state.personas.map(p =>
+            '<option value="' + esc(p.key) + '"' + (p.key === conv.persona_key ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
+        document.getElementById('modal-body').innerHTML =
+            '<div class="row" style="margin-bottom:12px">' +
+                (conv.mode === 'trusted' ? '<span class="badge badge-safe">trusted</span>' : '<span class="badge badge-ch">honeypot</span>') +
+                (conv.is_scam ? '<span class="badge badge-scam">scam ' + Math.round((conv.scam_score || 0) * 100) + '%</span>' : '<span class="badge badge-muted">unclear</span>') +
+                (conv.scam_type ? '<span class="badge badge-muted">' + esc(conv.scam_type) + '</span>' : '') +
+                '<span class="muted">' + conv.message_count + ' messages</span>' +
+            '</div>' +
+            '<h3>Transcript</h3><div class="chat">' + (messages || '<span class="muted">No messages.</span>') + '</div>' +
+            '<div class="row" style="margin-top:10px">' +
+                '<button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/conversations/' + conv.id + '/transcript.txt\', \'conversation_' + conv.id + '.txt\')">Download transcript</button>' +
+                '<button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/conversations/' + conv.id + '/audio\', \'conversation_' + conv.id + '.mp3\')">Download TTS audio</button>' +
+                '<button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/conversations/' + conv.id + '/bundle.zip\', \'bundle_' + conv.id + '.zip\')">Download bundle ZIP</button>' +
+            '</div>' +
+            '<h3>Evidence</h3><div class="chips">' + intel + '</div>' +
+            '<h3>Tracked links</h3>' + links +
+            '<h3>Persona</h3><div class="row">' +
+                '<select id="modal-persona" style="padding:8px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155">' + personaOptions + '</select>' +
+                '<button class="btn btn-sm" onclick="saveConversationPersona()">Switch persona</button>' +
+            '</div>';
+        document.getElementById('conv-modal').classList.add('open');
+    } catch (err) {
+        showToast('Could not load conversation: ' + err.message, 'error');
+    }
+}
 
-        function renderCalls(calls) {
-            const tbody = document.getElementById('calls-body');
-            if (!calls.length) {
-                tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No calls found.</td></tr>';
-                return;
-            }
-            tbody.innerHTML = calls.map(c => {
-                const time = new Date(c.started_at).toLocaleString();
-                const badge = c.scam_detected
-                    ? '<span class="badge badge-scam">SCAM</span>'
-                    : '<span class="badge badge-safe">Safe</span>';
-                const conf = c.scam_confidence > 0 ? c.scam_confidence * 100 : 0;
-                const confBar = c.scam_confidence > 0
-                    ? `<div class="confidence-bar"><div class="confidence-fill" style="width:${conf}%"></div></div>`
-                    : '-';
-                return `<tr>
-                    <td>${time}</td>
-                    <td>${c.from_number}</td>
-                    <td>${c.status}</td>
-                    <td>${badge}</td>
-                    <td>${confBar}</td>
-                    <td><button class="btn" onclick="viewCall('${c.call_sid}')" style="padding: 6px 12px; font-size: 12px;">Details</button></td>
-                </tr>`;
-            }).join('');
-        }
+function closeModal() {
+    document.getElementById('conv-modal').classList.remove('open');
+}
 
-        function filterCalls() {
-            const q = document.querySelector('input[onkeyup="filterCalls()"]').value.toLowerCase();
-            const filtered = allCalls.filter(c =>
-                c.from_number.includes(q) || (c.transcript || '').toLowerCase().includes(q)
-            );
-            renderCalls(filtered);
-        }
-
-        async function viewCall(callSid) {
-            try {
-                const call = await api(`/api/calls/${callSid}`);
-                const modal = document.getElementById('call-modal');
-                document.getElementById('modal-title').textContent = `Call: ${call.from_number}`;
-                let body = `<div style="margin-bottom: 12px;">
-                    <span class="badge ${call.scam_detected ? 'badge-scam' : 'badge-safe'}">
-                        ${call.scam_detected ? 'SCAM DETECTED' : 'Safe'}
-                    </span>
-                    <span class="badge badge-pending">${call.scam_confidence > 0 ? (call.scam_confidence * 100).toFixed(0) + '% confidence' : 'No confidence data'}</span>
-                </div>`;
-                if (call.recording_url) {
-                    body += `<div style="margin-bottom: 12px;"><a href="${call.recording_url}" target="_blank" style="color: #3b82f6;">Download Recording</a></div>`;
-                }
-                body += '<h3 style="color: #94a3b8; margin: 12px 0 8px;">Transcript</h3>';
-                body += `<div class="transcript">${call.transcript || 'No transcript available'}</div>`;
-                document.getElementById('modal-body').innerHTML = body;
-                modal.style.display = 'block';
-            } catch (err) {
-                showToast('Failed to load call: ' + err.message, 'error');
-            }
-        }
-
-        function closeModal() {
-            document.getElementById('call-modal').style.display = 'none';
-        }
-
-        let allScamNumbers = [];
-
-        async function loadScamNumbers() {
-            try {
-                allScamNumbers = await api('/api/scam-numbers');
-                renderScamNumbers(allScamNumbers);
-            } catch (err) {
-                showToast('Failed to load scam numbers: ' + err.message, 'error');
-            }
-        }
-
-        function renderScamNumbers(numbers) {
-            const tbody = document.getElementById('scam-numbers-body');
-            if (!numbers.length) {
-                tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No scam numbers found.</td></tr>';
-                return;
-            }
-            tbody.innerHTML = numbers.map(n => {
-                return `<tr>
-                    <td>${n.phone_number}</td>
-                    <td>${n.caller_name || '-'}</td>
-                    <td>${n.scam_type}</td>
-                    <td>${(n.confidence * 100).toFixed(0)}%</td>
-                    <td>${n.report_count}</td>
-                    <td>${new Date(n.last_seen).toLocaleDateString()}</td>
-                </tr>`;
-            }).join('');
-        }
-
-        function filterScamNumbers() {
-            const q = document.querySelector('input[onkeyup="filterScamNumbers()"]').value.toLowerCase();
-            const filtered = allScamNumbers.filter(n =>
-                n.phone_number.includes(q) || (n.caller_name || '').toLowerCase().includes(q) ||
-                n.scam_type.toLowerCase().includes(q)
-            );
-            renderScamNumbers(filtered);
-        }
-
-        document.getElementById('report-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const phone = document.getElementById('report-phone').value;
-            const type = document.getElementById('report-type').value;
-            const notes = document.getElementById('report-notes').value;
-            try {
-                await api('/api/scam-reports', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone_number: phone, scam_type: type, notes: notes || undefined })
-                });
-                showToast('Report submitted successfully!');
-                document.getElementById('report-form').reset();
-            } catch (err) {
-                showToast('Failed to submit: ' + err.message, 'error');
-            }
+async function saveConversationPersona() {
+    if (!state.currentConversation) return;
+    const key = document.getElementById('modal-persona').value;
+    try {
+        await api('/api/conversations/' + state.currentConversation.id, {
+            method: 'PATCH', body: JSON.stringify({ persona_key: key }),
         });
+        showToast('Persona switched to ' + key);
+        openConversation(state.currentConversation.id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
 
-        window.addEventListener('click', (e) => {
-            const modal = document.getElementById('call-modal');
-            if (e.target === modal) closeModal();
-            const toast = document.getElementById('toast');
-            if (e.target === toast) toast.classList.add('hidden');
+// --- Personas ---
+async function loadPersonas() {
+    try {
+        const data = await api('/api/personas');
+        state.personas = Array.isArray(data) ? data : (data.items || []);
+        const tbody = document.getElementById('personas-body');
+        if (!state.personas.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No personas yet.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = state.personas.map(p => '<tr>' +
+            '<td><code>' + esc(p.key) + '</code></td>' +
+            '<td>' + esc(p.name) + (p.description ? '<div class="muted">' + esc(p.description) + '</div>' : '') + '</td>' +
+            '<td>' + (p.is_default ? '<span class="badge badge-ch">default</span> ' : '') +
+                (p.is_active ? '<span class="badge badge-safe">active</span>' : '<span class="badge badge-muted">off</span>') + '</td>' +
+            '<td>' + esc(fmtDate(p.updated_at)) + '</td>' +
+            '<td><button class="btn btn-sm btn-ghost" onclick="editPersona(' + p.id + ')">Edit</button> ' +
+                '<button class="btn btn-sm btn-danger" onclick="deletePersona(' + p.id + ')">Delete</button></td>' +
+            '</tr>').join('');
+    } catch (err) {
+        showToast(err.message, 'error');
+        document.getElementById('personas-body').innerHTML = '<tr><td colspan="5" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
+
+function editPersona(id) {
+    const p = state.personas.find(x => x.id === id);
+    if (!p) return;
+    document.getElementById('persona-form-title').textContent = 'Edit Persona: ' + p.name;
+    document.getElementById('persona-id').value = p.id;
+    document.getElementById('persona-key').value = p.key;
+    document.getElementById('persona-name').value = p.name;
+    document.getElementById('persona-greeting').value = p.greeting || '';
+    document.getElementById('persona-voice').value = p.voice_id || '';
+    document.getElementById('persona-prompt').value = p.system_prompt || '';
+    document.getElementById('persona-active').checked = !!p.is_active;
+    document.getElementById('persona-default').checked = !!p.is_default;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function resetPersonaForm() {
+    document.getElementById('persona-form-title').textContent = 'New Persona';
+    document.getElementById('persona-id').value = '';
+    ['persona-key', 'persona-name', 'persona-greeting', 'persona-voice', 'persona-prompt'].forEach(id => {
+        document.getElementById(id).value = '';
+    });
+    document.getElementById('persona-active').checked = true;
+    document.getElementById('persona-default').checked = false;
+}
+
+async function savePersona() {
+    const id = document.getElementById('persona-id').value;
+    const payload = {
+        key: document.getElementById('persona-key').value.trim(),
+        name: document.getElementById('persona-name').value.trim(),
+        greeting: document.getElementById('persona-greeting').value.trim() || null,
+        voice_id: document.getElementById('persona-voice').value.trim(),
+        system_prompt: document.getElementById('persona-prompt').value.trim(),
+        is_active: document.getElementById('persona-active').checked,
+        is_default: document.getElementById('persona-default').checked,
+    };
+    if (!payload.key || !payload.name || payload.system_prompt.length < 10) {
+        showToast('Key, name and a prompt (10+ chars) are required', 'error');
+        return;
+    }
+    try {
+        if (id) {
+            await api('/api/personas/' + id, { method: 'PATCH', body: JSON.stringify(payload) });
+            showToast('Persona updated');
+        } else {
+            await api('/api/personas', { method: 'POST', body: JSON.stringify(payload) });
+            showToast('Persona created');
+        }
+        resetPersonaForm();
+        loadPersonas();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function deletePersona(id) {
+    if (!confirm('Delete this persona? The default persona cannot be deleted.')) return;
+    try {
+        await api('/api/personas/' + id, { method: 'DELETE' });
+        showToast('Persona deleted');
+        loadPersonas();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Users ---
+async function loadUsers() {
+    try {
+        const users = await api('/api/users');
+        const tbody = document.getElementById('users-body');
+        if (!users.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No users yet.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = users.map(u => '<tr>' +
+            '<td>' + esc(u.phone_number) + '</td>' +
+            '<td>' + esc(u.name || '-') + '</td>' +
+            '<td>' + esc(u.email || '-') + '</td>' +
+            '<td>' + (u.notification_enabled ? 'on' : 'off') + '</td>' +
+            '<td>' + esc(fmtDate(u.created_at)) + '</td>' +
+            '<td><button class="btn btn-sm btn-danger" onclick="deleteUser(' + u.id + ')">Remove</button></td>' +
+            '</tr>').join('');
+    } catch (err) {
+        showToast(err.message, 'error');
+        document.getElementById('users-body').innerHTML = '<tr><td colspan="6" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
+
+async function addUser() {
+    const payload = {
+        phone_number: document.getElementById('user-phone').value.trim(),
+        name: document.getElementById('user-name').value.trim() || null,
+        email: document.getElementById('user-email').value.trim() || null,
+    };
+    if (!payload.phone_number) { showToast('Phone number is required', 'error'); return; }
+    try {
+        await api('/api/users', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('User added');
+        document.getElementById('user-phone').value = '';
+        document.getElementById('user-name').value = '';
+        document.getElementById('user-email').value = '';
+        loadUsers();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function deleteUser(id) {
+    if (!confirm('Remove this user? They will no longer be trusted on the honeypot line.')) return;
+    try {
+        await api('/api/users/' + id, { method: 'DELETE' });
+        showToast('User removed');
+        loadUsers();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Scam numbers ---
+async function loadScamNumbers() {
+    try {
+        state.numbers = await api('/api/scam-numbers?limit=500');
+        renderScamNumbers();
+    } catch (err) {
+        showToast(err.message, 'error');
+        document.getElementById('numbers-body').innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
+
+function renderScamNumbers() {
+    const q = (document.getElementById('numbers-search').value || '').toLowerCase();
+    const rows = state.numbers.filter(n =>
+        !q || (n.phone_number || '').includes(q) || (n.caller_name || '').toLowerCase().includes(q) ||
+        (n.scam_type || '').toLowerCase().includes(q));
+    const tbody = document.getElementById('numbers-body');
+    if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No numbers found.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = rows.map(n => '<tr>' +
+        '<td>' + esc(n.phone_number) + '</td>' +
+        '<td>' + esc(n.caller_name || '-') + '</td>' +
+        '<td>' + esc(n.scam_type) + '</td>' +
+        '<td>' + Math.round((n.confidence || 0) * 100) + '%</td>' +
+        '<td>' + (n.is_blocked ? 'yes' : 'no') + '</td>' +
+        '<td>' + (n.report_count || 0) + '</td>' +
+        '<td>' + esc(fmtDate(n.last_seen)) + '</td>' +
+        '</tr>').join('');
+}
+
+// --- Pools ---
+async function loadPools() {
+    try {
+        const data = await api('/api/intel/pools');
+        const clusters = document.getElementById('pools-clusters');
+        clusters.innerHTML = data.clusters.length ? '<table><thead><tr><th>Kind</th><th>Shared value</th><th>Handles</th><th>Conversations</th></tr></thead><tbody>' +
+            data.clusters.map(c => '<tr><td>' + esc(c.kind) + '</td><td>' + esc(c.value) + '</td>' +
+                '<td>' + c.handles.map(esc).join('<br>') + '</td>' +
+                '<td>' + c.conversation_ids.map(id => '#' + id).join(', ') + '</td></tr>').join('') +
+            '</tbody></table>' : '<div class="empty-state">No shared indicators yet. Pools appear when the same link, wallet or number shows up from more than one handle.</div>';
+        const scripts = document.getElementById('pools-scripts');
+        scripts.innerHTML = data.script_clusters.length ? '<table><thead><tr><th>Opening script</th><th>Handles</th></tr></thead><tbody>' +
+            data.script_clusters.map(c => '<tr><td>' + esc(c.script) + '</td><td>' + c.handles.map(esc).join('<br>') + '</td></tr>').join('') +
+            '</tbody></table>' : '<div class="empty-state">No repeated opening scripts yet.</div>';
+    } catch (err) {
+        showToast(err.message, 'error');
+        document.getElementById('pools-clusters').innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>';
+    }
+}
+
+// --- Setup ---
+async function loadIntegrations() {
+    try {
+        const data = await api('/api/integrations');
+        document.getElementById('integrations-body').innerHTML = data.integrations.map(item =>
+            '<div class="integration"><div><b>' + esc(item.name) + '</b>' +
+            '<div class="muted">' + esc(item.detail || '') + '</div>' +
+            '<div class="chips">' + item.env_vars.map(v => '<span class="chip"><code>' + esc(v) + '</code></span>').join('') + '</div></div>' +
+            '<div>' + (item.configured ? '<span class="badge badge-safe">configured</span>' : '<span class="badge badge-scam">not set</span>') + '</div></div>'
+        ).join('');
+        const host = window.location.origin;
+        document.getElementById('hook-photon').textContent = host + '/webhooks/photon';
+    } catch (err) {
+        document.getElementById('integrations-body').innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>';
+    }
+}
+
+// --- Report ---
+async function submitReport() {
+    const phone = document.getElementById('report-phone').value.trim();
+    if (!phone) { showToast('Phone number is required', 'error'); return; }
+    try {
+        await api('/api/scam-reports', {
+            method: 'POST',
+            body: JSON.stringify({
+                phone_number: phone,
+                scam_type: document.getElementById('report-type').value,
+                notes: document.getElementById('report-notes').value || undefined,
+            }),
         });
+        showToast('Report submitted');
+        document.getElementById('report-phone').value = '';
+        document.getElementById('report-notes').value = '';
+    } catch (err) { showToast(err.message, 'error'); }
+}
 
-        loadOverview();
-    </script>
+document.getElementById('api-key').value = state.apiKey;
+document.getElementById('conv-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'conv-modal') closeModal();
+});
+loadOverview();
+</script>
 </body>
 </html>
