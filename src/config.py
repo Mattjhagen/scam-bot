@@ -116,7 +116,8 @@ settings = get_settings()
 def validate_startup():
     errors = []
     if not settings.TWILIO_ACCOUNT_SID or not settings.TWILIO_AUTH_TOKEN:
-        errors.append("TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN must be set in .env")
+        # Phone calls need Twilio. Messaging (Photon/WhatsApp/iMessage) works without it.
+        logger.warning("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN not set — phone call features are disabled")
     if not settings.OPENAI_API_KEY:
         errors.append("OPENAI_API_KEY must be set in .env")
     if not settings.PUBLIC_HOST and settings.RECORD_CALLS:
