@@ -1,0 +1,56 @@
+# Production stack for the Dell R510 (or any Linux server / cloud VM).
+#
+# Run from the repo root:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build
+#
+# Serves the app at https://<DOMAIN> with automatic HTTPS (Caddy).
+# Requires DOMAIN, PUBLIC_HOST and TRACKED_LINK_BASE (https://<DOMAIN>) in .env.
+services:
+  scam-bot:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        # Default: light image (no Torch). Set REQUIREMENTS=requirements.txt in .env
+        # if you want local Kokoro/Piper TTS too.
+        REQUIREMENTS: ${REQUIREMENTS:-requirements-lite.txt}
+    env_file: ../.env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      DATABASE_URL: sqlite:////app/data/scam_bot.db
+      RECORDING_DIR: /app/data/recordings
+      EXPORT_DIR: /app/data/exports
+      ATTACHMENT_DIR: /app/data/attachments
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - scambot-data:/app/data
+    depends_on:
+      - redis
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env, for example scam.packieai.help}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - scam-bot
+
+volumes:
+  scambot-data:
+  caddy-data:
+  caddy-config:

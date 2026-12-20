@@ -189,6 +189,31 @@ async def generate_reply_stream(
         yield buffer.strip()
 
 
+async def generate_reply_with_prompt(
+    scammer_text: str,
+    system_prompt: str,
+    conversation_history: list = None,
+    max_tokens: int = 160,
+) -> str:
+    """Generate a reply from an explicit system prompt (used by admin-editable personas)."""
+    messages = [{"role": "system", "content": system_prompt}]
+
+    if conversation_history:
+        messages.extend(conversation_history[-16:])
+
+    messages.append({"role": "user", "content": f"Scammer: {scammer_text}"})
+
+    client = _get_async_client()
+    response = await client.chat.completions.create(
+        model=settings.OPENAI_MODEL,
+        messages=messages,
+        temperature=0.8,
+        max_tokens=max_tokens,
+        stream=False,
+    )
+    return (response.choices[0].message.content or "").strip()
+
+
 def summarize_transcript(transcript: str, scam_type: str = None) -> str:
     prompt = (
         f"Summarize this scam call transcript for the user in 3-5 bullet points. "

@@ -75,3 +75,42 @@ class CallRecordResponse(BaseModel):
     transcript: Optional[str]
     scam_detected: bool
     scam_confidence: float
+
+
+class PersonaBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    key: str = Field(..., min_length=2, max_length=100, pattern=r"^[a-z0-9_\-]+$")
+    name: str = Field(..., min_length=1, max_length=200)
+    description: Optional[str] = None
+    system_prompt: str = Field(..., min_length=10)
+    greeting: Optional[str] = None
+    voice_id: Optional[str] = ""
+    is_active: bool = True
+    is_default: bool = False
+
+
+class PersonaCreate(PersonaBase):
+    pass
+
+
+class PersonaUpdate(BaseModel):
+    key: Optional[str] = Field(None, min_length=2, max_length=100, pattern=r"^[a-z0-9_\-]+$")
+    name: Optional[str] = None
+    description: Optional[str] = None
+    system_prompt: Optional[str] = None
+    greeting: Optional[str] = None
+    voice_id: Optional[str] = None
+    is_active: Optional[bool] = None
+    is_default: Optional[bool] = None
+
+
+class PersonaResponse(PersonaBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class UserUpdate(BaseModel):
+    email: Optional[str] = None
+    name: Optional[str] = None
+    notification_enabled: Optional[bool] = None

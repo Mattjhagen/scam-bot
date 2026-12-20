@@ -6,6 +6,7 @@ python-dotenv>=1.0.0
 faster-whisper>=0.98
 ffmpeg-python>=0.2.0
 gTTS>=2.5.0
+edge-tts>=7.3.1
 
 # Audio handling
 numpy>=1.26.0
