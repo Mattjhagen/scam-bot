@@ -1,6 +1,8 @@
 """Honeypot conversation agent for Photon message.received events (iMessage, WhatsApp, SMS...)."""
 
+import asyncio
 import logging
+import random
 import re
 import secrets
 from datetime import datetime, timezone
@@ -167,6 +169,24 @@ def create_tracked_link(db: Session, conversation: Conversation, label: str = "p
     db.add(link)
     db.flush()
     return link
+
+
+def compute_reply_delay(reply_text: str, rng=None) -> float:
+    """Seconds to wait before sending, so replies look typed by a person, not a bot.
+
+    Time is roughly the length of the reply at typing speed plus a small random
+    "read the message" pause. Clamped to REPLY_DELAY_MIN..REPLY_DELAY_MAX.
+    """
+    if settings.ENV in ("testing", "test"):
+        return 0.0
+    lo = max(0.0, float(settings.REPLY_DELAY_MIN))
+    hi = max(lo, float(settings.REPLY_DELAY_MAX))
+    if hi <= 0:
+        return 0.0
+    rng = rng or random
+    cps = max(1.0, float(settings.REPLY_TYPING_CPS))
+    delay = len(reply_text or "") / cps + rng.uniform(1.5, 4.5)
+    return round(max(lo, min(hi, delay)), 2)
 
 
 async def _send_reply(conversation: Conversation, reply: str, inbound_external_id: str) -> Optional[dict]:
@@ -348,6 +368,11 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
                 link = create_tracked_link(db, conversation, label=f"turn {conversation.message_count}")
                 reply_text = f"{reply_text.rstrip()} {TRACKER_SENTENCE.format(url=intel.build_tracked_url(link.token))}"
                 logger.info("[HONEYPOT] Dropped tracked link %s for conversation %s", link.token, conversation.id)
+
+    delay = compute_reply_delay(reply_text)
+    if delay > 0:
+        logger.info("[HONEYPOT] Waiting %.1fs before replying to %s", delay, peer_handle)
+        await asyncio.sleep(delay)
 
     sent = await _send_reply(conversation, reply_text, message_id or f"msg{inbound_message.id}")
     if sent is not None or not photon_client.configured:
