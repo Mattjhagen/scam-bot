@@ -252,8 +252,14 @@ async def _generate_persona_reply(
     system_prompt = build_system_prompt(persona, format_identity_prompt(identity), memory_block)
     if correction:
         system_prompt += correction
+    ai_cfg = None
     try:
-        reply = await generate_reply_with_prompt(inbound_text, system_prompt, history)
+        from ..core.ai_config import resolve_ai_config
+        ai_cfg = resolve_ai_config(db)
+    except Exception:
+        ai_cfg = None
+    try:
+        reply = await generate_reply_with_prompt(inbound_text, system_prompt, history, ai_config=ai_cfg)
     except Exception as exc:
         logger.error("[HONEYPOT] LLM reply failed: %s", exc)
         reply = ""

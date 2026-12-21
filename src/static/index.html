@@ -258,6 +258,7 @@
         <button class="tab" onclick="showTab('community', this)">Community</button>
         <button class="tab" onclick="showTab('export', this)">Export</button>
         <button class="tab" onclick="showTab('setup', this)">Setup</button>
+        <button class="tab" onclick="showTab('settings', this)">Settings</button>
         <button class="tab" onclick="showTab('report', this)">Report</button>
     </div>
 
@@ -549,6 +550,55 @@
         </div>
     </div>
 
+    <!-- Settings -->
+    <div id="settings" class="tab-content">
+        <div class="card">
+            <h2>Access &amp; Dashboard API Key</h2>
+            <p class="muted" style="margin-bottom:10px">The dashboard is gated by Cloudflare Access email code when <code>CF_ACCESS_TEAM_DOMAIN</code> and <code>CF_ACCESS_AUD</code> are set on the server. Your API key is saved only in this browser (localStorage) and stays between sessions. You can update it here at any time.</p>
+            <div class="chips" id="access-status"><span class="chip">Checking access...</span></div>
+            <div class="form-row" style="margin-top:10px">
+                <label>Dashboard API key (sent as <code>X-API-Key</code>)</label>
+                <div class="row">
+                    <input type="password" id="settings-api-key" placeholder="API key" autocomplete="off">
+                    <button class="btn btn-sm" onclick="saveKeyFromSettings()">Update API key</button>
+                    <button class="btn btn-sm btn-ghost" onclick="clearApiKey()">Clear from this browser</button>
+                </div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="spread"><h2>AI Providers</h2><button class="btn btn-sm btn-ghost" onclick="loadSettings()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Add any OpenAI-compatible server: Groq, OpenAI, OpenRouter, Together, or a local server like Ollama. For Ollama use a Base URL such as <code>http://host.docker.internal:11434/v1</code> and leave the API key blank (a placeholder key is sent). Keys are encrypted on the server and never shown again.</p>
+            <table><thead><tr><th>Name</th><th>Provider</th><th>Base URL</th><th>Model</th><th>API key</th><th>Active</th><th></th></tr></thead><tbody id="ai-providers-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
+            <p class="muted" style="margin-top:8px" id="ai-env-fallback"></p>
+            <h3 id="ai-form-title">Add AI provider</h3>
+            <div class="form-row">
+                <div class="row">
+                    <select id="ai-provider" onchange="applyAiPreset()">
+                        <option value="groq">Groq</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="together">Together AI</option>
+                        <option value="ollama">Ollama (local OpenAI-compatible)</option>
+                        <option value="custom">Custom OpenAI-compatible server</option>
+                    </select>
+                    <input id="ai-name" placeholder="Display name (for example: Home Ollama)">
+                </div>
+                <input id="ai-base-url" placeholder="Base URL, e.g. http://host.docker.internal:11434/v1">
+                <div class="row">
+                    <input id="ai-api-key" type="password" placeholder="API key (blank for Ollama / local server that needs no key)" autocomplete="off">
+                    <input id="ai-model" list="ai-models" placeholder="Model name, e.g. llama3.1">
+                    <datalist id="ai-models"></datalist>
+                </div>
+                <div class="row">
+                    <button class="btn btn-sm btn-ghost" onclick="testAiProvider()">Test connection</button>
+                    <button class="btn btn-sm" onclick="saveAiProvider()">Save provider</button>
+                    <button class="btn btn-sm btn-ghost" id="ai-cancel-edit" style="display:none" onclick="resetAiForm()">Cancel edit</button>
+                </div>
+            </div>
+            <p class="muted" id="ai-test-result"></p>
+        </div>
+    </div>
+
     <!-- Setup -->
     <div id="setup" class="tab-content">
         <div class="card">
@@ -631,7 +681,9 @@ function showToast(message, type) {
 function saveKey() {
     state.apiKey = document.getElementById('api-key').value.trim();
     localStorage.setItem('scambot_api_key', state.apiKey);
-    showToast('API key saved');
+    const settingsKey = document.getElementById('settings-api-key');
+    if (settingsKey && settingsKey.value !== state.apiKey) settingsKey.value = state.apiKey;
+    showToast('API key saved in this browser');
     loadOverview();
     if (typeof startAlertPolling === 'function') startAlertPolling(true);
 }
@@ -768,6 +820,7 @@ function showTab(name, el) {
     if (name === 'community') loadCommunity();
     if (name === 'export') loadConversations(true);
     if (name === 'setup') loadIntegrations();
+    if (name === 'settings') loadSettings();
 }
 
 function fmtDate(value) {
@@ -1678,6 +1731,175 @@ async function reclassifyContact(contactId) {
     try {
         await api('/api/contacts/' + contactId + '/classify', { method: 'POST' });
         showToast('Classification updated'); openContact(contactId); loadContacts();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Settings: Cloudflare Access status, persistent API key, AI providers ---
+let aiEditingId = null;
+let aiPresets = [];
+
+function saveKeyFromSettings() {
+    const value = document.getElementById('settings-api-key').value.trim();
+    document.getElementById('api-key').value = value;
+    saveKey();
+}
+
+function clearApiKey() {
+    if (!confirm('Remove the saved API key from this browser?')) return;
+    document.getElementById('api-key').value = '';
+    document.getElementById('settings-api-key').value = '';
+    saveKey();
+}
+
+async function loadSettings() {
+    document.getElementById('settings-api-key').value = state.apiKey || '';
+    const accessBox = document.getElementById('access-status');
+    try {
+        const me = await api('/api/auth/me');
+        if (me.gate_enabled) {
+            accessBox.innerHTML = '<span class="chip">Email gate: <b>Cloudflare Access on</b></span>' +
+                '<span class="chip">Signed in as: <b>' + esc(me.email || 'unknown') + '</b></span>' +
+                '<span class="chip">Team: <b>' + esc(me.team_domain) + '</b></span>';
+        } else {
+            accessBox.innerHTML = '<span class="chip">Email gate: <b>not configured</b></span>' +
+                '<span class="chip muted">Set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD on the server to require a Cloudflare email code</span>';
+        }
+    } catch (err) {
+        accessBox.innerHTML = '<span class="chip">Access check failed: ' + esc(err.message) + '</span>';
+    }
+    try {
+        const data = await api('/api/settings/ai');
+        aiPresets = data.presets || [];
+        renderAiProviders(data);
+    } catch (err) {
+        document.getElementById('ai-providers-body').innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
+
+function renderAiProviders(data) {
+    const tbody = document.getElementById('ai-providers-body');
+    const rows = data.providers || [];
+    tbody.innerHTML = rows.length ? rows.map(p => '<tr>' +
+        '<td><b>' + esc(p.name) + '</b></td><td>' + esc(p.provider) + '</td>' +
+        '<td><code>' + esc(p.base_url) + '</code></td><td>' + esc(p.model) + '</td>' +
+        '<td>' + (p.has_api_key ? '<code>' + esc(p.api_key_masked || 'saved') + '</code>' : '<span class="muted">none</span>') + '</td>' +
+        '<td>' + (p.is_active ? '<span class="badge badge-safe">active</span>' : '<span class="badge badge-muted">inactive</span>') +
+        (p.last_test_ok === false ? '<div class="muted">last test failed</div>' : (p.last_test_ok ? '<div class="muted">test ok</div>' : '')) + '</td>' +
+        '<td><button class="btn btn-sm btn-ghost" onclick="editAiProvider(' + p.id + ')">Edit</button> ' +
+        '<button class="btn btn-sm btn-ghost" onclick="testSavedAi(' + p.id + ')">Test</button> ' +
+        (p.is_active ? '' : '<button class="btn btn-sm" onclick="activateAi(' + p.id + ')">Use</button> ') +
+        '<button class="btn btn-sm btn-danger" onclick="deleteAi(' + p.id + ')">Delete</button></td></tr>').join('')
+        : '<tr><td colspan="7" class="empty-state">No AI provider saved yet. Reply generation uses the server .env AI settings.</td></tr>';
+    const env = data.env_fallback || {};
+    document.getElementById('ai-env-fallback').innerHTML = 'Server .env fallback: Base URL <code>' + esc(env.base_url || 'not set') + '</code>, model <code>' + esc(env.model || 'not set') + '</code>, API key ' + (env.api_key_configured ? '<b>configured</b>' : '<b>not set</b>') + '. ' + esc(data.note || '');
+    if (!document.getElementById('ai-base-url').value) applyAiPreset();
+}
+
+function applyAiPreset() {
+    const provider = document.getElementById('ai-provider').value;
+    const preset = aiPresets.find(p => p.provider === provider);
+    if (!preset) return;
+    document.getElementById('ai-base-url').value = preset.base_url || '';
+    document.getElementById('ai-model').value = preset.model || '';
+    const nameInput = document.getElementById('ai-name');
+    if (!nameInput.value.trim()) nameInput.value = preset.label || provider;
+}
+
+function resetAiForm() {
+    aiEditingId = null;
+    document.getElementById('ai-form-title').textContent = 'Add AI provider';
+    document.getElementById('ai-cancel-edit').style.display = 'none';
+    document.getElementById('ai-name').value = '';
+    document.getElementById('ai-api-key').value = '';
+    document.getElementById('ai-test-result').textContent = '';
+    document.getElementById('ai-models').innerHTML = '';
+    applyAiPreset();
+}
+
+function editAiProvider(id) {
+    api('/api/settings/ai').then(data => {
+        const p = (data.providers || []).find(x => x.id === id);
+        if (!p) return;
+        aiPresets = data.presets || aiPresets;
+        aiEditingId = id;
+        document.getElementById('ai-form-title').textContent = 'Edit AI provider: ' + p.name;
+        document.getElementById('ai-cancel-edit').style.display = '';
+        document.getElementById('ai-provider').value = p.provider;
+        document.getElementById('ai-name').value = p.name;
+        document.getElementById('ai-base-url').value = p.base_url;
+        document.getElementById('ai-model').value = p.model;
+        document.getElementById('ai-api-key').value = '';
+        document.getElementById('ai-api-key').placeholder = 'Leave blank to keep the saved key';
+        document.getElementById('ai-test-result').textContent = '';
+        document.getElementById('ai-form-title').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }).catch(err => showToast(err.message, 'error'));
+}
+
+async function testAiProvider() {
+    const payload = {
+        provider: document.getElementById('ai-provider').value,
+        base_url: document.getElementById('ai-base-url').value.trim(),
+        api_key: document.getElementById('ai-api-key').value.trim(),
+    };
+    if (aiEditingId) payload.id = aiEditingId;
+    const box = document.getElementById('ai-test-result');
+    box.textContent = 'Testing connection...';
+    try {
+        const r = await api('/api/settings/ai/test', { method: 'POST', body: JSON.stringify(payload) });
+        if (r.ok) {
+            box.textContent = 'Connection OK (HTTP ' + r.status_code + '). Models found: ' + (r.models || []).length + '.';
+            document.getElementById('ai-models').innerHTML = (r.models || []).map(m => '<option value="' + esc(m) + '">').join('');
+            if (!document.getElementById('ai-model').value && r.models && r.models.length) document.getElementById('ai-model').value = r.models[0];
+        } else {
+            box.textContent = 'Connection failed: ' + (r.error || ('HTTP ' + r.status_code));
+        }
+    } catch (err) { box.textContent = 'Test failed: ' + err.message; }
+}
+
+async function testSavedAi(id) {
+    try {
+        const r = await api('/api/settings/ai/test', { method: 'POST', body: JSON.stringify({ id }) });
+        showToast(r.ok ? 'Connection OK, models found: ' + (r.models || []).length : 'Connection failed: ' + (r.error || r.status_code), r.ok ? 'success' : 'error');
+        loadSettings();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function saveAiProvider() {
+    const payload = {
+        provider: document.getElementById('ai-provider').value,
+        name: document.getElementById('ai-name').value.trim(),
+        base_url: document.getElementById('ai-base-url').value.trim(),
+        model: document.getElementById('ai-model').value.trim(),
+    };
+    const key = document.getElementById('ai-api-key').value.trim();
+    if (key) payload.api_key = key;
+    if (!payload.base_url || !payload.model) { showToast('Base URL and model are required', 'error'); return; }
+    try {
+        if (aiEditingId) {
+            await api('/api/settings/ai/' + aiEditingId, { method: 'PATCH', body: JSON.stringify(payload) });
+            showToast('AI provider updated');
+        } else {
+            payload.activate = true;
+            await api('/api/settings/ai', { method: 'POST', body: JSON.stringify(payload) });
+            showToast('AI provider saved and set active');
+        }
+        resetAiForm();
+        loadSettings();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function activateAi(id) {
+    try {
+        await api('/api/settings/ai/' + id + '/activate', { method: 'POST' });
+        showToast('Active AI provider changed'); loadSettings();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function deleteAi(id) {
+    if (!confirm('Delete this AI provider and its stored key?')) return;
+    try {
+        await api('/api/settings/ai/' + id, { method: 'DELETE' });
+        showToast('AI provider deleted'); loadSettings();
     } catch (err) { showToast(err.message, 'error'); }
 }
 

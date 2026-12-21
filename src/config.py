@@ -134,6 +134,13 @@ class _Settings:
         self.HONEYPOT_DUPLICATE_WINDOW_SECONDS = int(os.getenv("HONEYPOT_DUPLICATE_WINDOW_SECONDS", "90"))
         self.REPLY_MAX_TRIES = int(os.getenv("REPLY_MAX_TRIES", "2"))
 
+        # Cloudflare Access (email one-time code gate for the dashboard / API)
+        self.CF_ACCESS_TEAM_DOMAIN = os.getenv("CF_ACCESS_TEAM_DOMAIN", "").strip().rstrip("/")
+        self.CF_ACCESS_AUD = os.getenv("CF_ACCESS_AUD", "").strip()
+        # Optional extra secret used to encrypt AI provider keys stored in the database.
+        # When empty, a key is derived from API_KEY.
+        self.SETTINGS_SECRET_KEY = os.getenv("SETTINGS_SECRET_KEY", "")
+
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))
 

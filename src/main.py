@@ -16,6 +16,8 @@ from .api.messaging_routes import router as messaging_router
 from .api.admin_routes import router as admin_router
 from .api.platform_routes import router as platform_router
 from .api.contact_routes import router as contact_router
+from .api.settings_routes import router as settings_router
+from .core.cf_access import cloudflare_access_middleware
 from .messaging.personas import seed_personas
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -67,6 +69,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.middleware("http")(cloudflare_access_middleware)
+
 app.mount("/dashboard", StaticFiles(directory=STATIC_DIR, html=True), name="dashboard")
 
 
@@ -79,6 +83,7 @@ app.include_router(messaging_router)
 app.include_router(admin_router)
 app.include_router(platform_router)
 app.include_router(contact_router)
+app.include_router(settings_router)
 
 
 @app.get("/")

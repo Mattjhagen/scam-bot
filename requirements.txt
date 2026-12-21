@@ -44,3 +44,5 @@ av==14.0.0
 # Redis (shared rate limiting across workers/instances)
 redis>=5.0.0
 reportlab>=4.0.0
+PyJWT>=2.8.0
+cryptography>=42.0.0

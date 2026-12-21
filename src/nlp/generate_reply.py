@@ -103,6 +103,17 @@ def _get_async_client() -> AsyncOpenAI:
     return AsyncOpenAI(base_url=settings.OPENAI_BASE_URL, api_key=settings.OPENAI_API_KEY)
 
 
+def _runtime_client(sync: bool = False):
+    """Active Settings AI provider when set, otherwise the .env client/model."""
+    from ..core.ai_config import resolve_ai_config
+
+    cfg = resolve_ai_config()
+    if cfg:
+        cls = OpenAI if sync else AsyncOpenAI
+        return cls(base_url=cfg["base_url"], api_key=cfg["api_key"]), cfg["model"]
+    return (_get_client() if sync else _get_async_client()), settings.OPENAI_MODEL
+
+
 def get_persona(name: str = None) -> dict:
     if name and name in PERSONAS:
         return PERSONAS[name]
@@ -118,9 +129,9 @@ def generate_reply(scammer_text: str, persona_name: str = None, conversation_his
 
     messages.append({"role": "user", "content": f"Scammer: {scammer_text}"})
 
-    client = _get_client()
+    client, model = _runtime_client(sync=True)
     response = client.chat.completions.create(
-        model=settings.OPENAI_MODEL,
+        model=model,
         messages=messages,
         temperature=0.7,
         max_tokens=120,
@@ -138,9 +149,9 @@ async def generate_reply_async(scammer_text: str, persona_name: str = None, conv
 
     messages.append({"role": "user", "content": f"Scammer: {scammer_text}"})
 
-    client = _get_async_client()
+    client, model = _runtime_client(sync=False)
     response = await client.chat.completions.create(
-        model=settings.OPENAI_MODEL,
+        model=model,
         messages=messages,
         temperature=0.7,
         max_tokens=120,
@@ -161,9 +172,9 @@ async def generate_reply_stream(
 
     messages.append({"role": "user", "content": f"Scammer: {scammer_text}"})
 
-    client = _get_async_client()
+    client, model = _runtime_client(sync=False)
     stream = await client.chat.completions.create(
-        model=settings.OPENAI_MODEL,
+        model=model,
         messages=messages,
         temperature=0.7,
         max_tokens=120,
@@ -194,8 +205,16 @@ async def generate_reply_with_prompt(
     system_prompt: str,
     conversation_history: list = None,
     max_tokens: int = 160,
+    ai_config: Optional[dict] = None,
 ) -> str:
-    """Generate a reply from an explicit system prompt (used by admin-editable personas)."""
+    """Generate a reply from an explicit system prompt (used by admin-editable personas).
+
+    When an AI provider is active in Settings (OpenAI-compatible URL, key, model),
+    it is used instead of the .env values.
+    """
+    from ..core.ai_config import resolve_ai_config
+
+    cfg = ai_config if ai_config is not None else resolve_ai_config()
     messages = [{"role": "system", "content": system_prompt}]
 
     if conversation_history:
@@ -203,9 +222,14 @@ async def generate_reply_with_prompt(
 
     messages.append({"role": "user", "content": f"Scammer: {scammer_text}"})
 
-    client = _get_async_client()
+    if cfg:
+        client = AsyncOpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"])
+        model = cfg["model"]
+    else:
+        client = _get_async_client()
+        model = settings.OPENAI_MODEL
     response = await client.chat.completions.create(
-        model=settings.OPENAI_MODEL,
+        model=model,
         messages=messages,
         temperature=0.8,
         max_tokens=max_tokens,

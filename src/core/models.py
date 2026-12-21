@@ -548,3 +548,20 @@ class ScamClassification(Base):
     label = Column(String(40), default="unclassified")
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class AIConfig(Base):
+    """AI provider endpoint + encrypted API key, editable from Settings (OpenAI-compatible format)."""
+    __tablename__ = "ai_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(120), nullable=False)
+    provider = Column(String(40), default="custom")  # groq|openai|openrouter|together|ollama|custom
+    base_url = Column(String(500), nullable=False)
+    model = Column(String(200), nullable=False)
+    api_key_encrypted = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=False, index=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    last_test_ok = Column(Boolean, nullable=True)
+    last_tested_at = Column(DateTime, nullable=True)

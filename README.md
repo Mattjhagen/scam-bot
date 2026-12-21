@@ -133,6 +133,14 @@ Full details, API reference and limitations: [docs/PLATFORM.md](docs/PLATFORM.md
 
 Details and API: [docs/MEMORY.md](docs/MEMORY.md). New env vars are in `.env.example` (`MEMORY_*`, `HONEYPOT_DUPLICATE_WINDOW_SECONDS`, `REPLY_MAX_TRIES`).
 
+## Dashboard access & AI settings
+
+- **Cloudflare email-code gate**: set `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` to require a Cloudflare Access one-time email code for the dashboard and API. Webhooks, tracked links and `/health` stay public.
+- **Persistent API key**: the dashboard keeps your `X-API-Key` in this browser between sessions. Update or clear it in the header or in **Settings**.
+- **AI Providers (Settings tab)**: add OpenAI-compatible servers (Groq, OpenAI, OpenRouter, Together, Ollama, custom), test the connection, edit, activate or delete. Keys are encrypted at rest and never shown again. The active provider overrides `.env` AI settings for replies.
+
+Setup steps and API reference: [docs/SETTINGS.md](docs/SETTINGS.md).
+
 ## Testing
 
 ```bash
