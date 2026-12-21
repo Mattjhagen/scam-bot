@@ -62,8 +62,11 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
+    # Internal only: not published, no host port.
+    # Fixed IP so Docker cannot give this dynamic IP to the .2 proxy address first.
     networks:
-      - backend
+      backend:
+        ipv4_address: 172.31.0.4
 
   cloudflared:
     image: cloudflare/cloudflared:latest
