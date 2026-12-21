@@ -62,8 +62,10 @@ services:
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
     # Internal only: not published, no host port.
+    # Fixed IP so Docker cannot give this dynamic IP to the .2 proxy address first.
     networks:
-      - backend
+      backend:
+        ipv4_address: 172.30.0.4
 
   caddy:
     image: caddy:2-alpine
