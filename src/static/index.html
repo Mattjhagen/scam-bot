@@ -253,6 +253,7 @@
         <button class="tab" onclick="showTab('graph', this)">Graph</button>
         <button class="tab" onclick="showTab('vault', this)">Evidence Vault</button>
         <button class="tab" onclick="showTab('cases', this)">Cases</button>
+        <button class="tab" onclick="showTab('contacts', this)">Contacts</button>
         <button class="tab" onclick="showTab('reports', this)">Reports</button>
         <button class="tab" onclick="showTab('community', this)">Community</button>
         <button class="tab" onclick="showTab('export', this)">Export</button>
@@ -491,6 +492,23 @@
         <div class="card" id="case-detail-card" style="display:none">
             <div class="spread"><h2 id="case-detail-title">Case</h2><button class="btn btn-sm btn-ghost" onclick="document.getElementById('case-detail-card').style.display='none'">Close</button></div>
             <div id="case-detail"></div>
+        </div>
+    </div>
+
+    <!-- Contacts (persistent memory + classification) -->
+    <div id="contacts" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Contacts &amp; Persistent Memory</h2><button class="btn btn-sm btn-ghost" onclick="loadContacts()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Each phone number or handle has its own isolated memory, classification and investigation case. Classifications are assessments, not legal findings.</p>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="contact-q" placeholder="Search phone number or handle" onkeydown="if(event.key==='Enter')loadContacts()">
+                <button class="btn btn-sm" onclick="loadContacts()">Search</button>
+            </div>
+            <table><thead><tr><th>Contact</th><th>Platform</th><th>Classification</th><th>Assessment</th><th>Case</th><th>Msgs</th><th>Last seen</th><th></th></tr></thead><tbody id="contacts-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+        <div class="card" id="contact-detail-card" style="display:none">
+            <div class="spread"><h2 id="contact-detail-title">Contact</h2><button class="btn btn-sm btn-ghost" onclick="document.getElementById('contact-detail-card').style.display='none'">Close</button></div>
+            <div id="contact-detail"></div>
         </div>
     </div>
 
@@ -745,6 +763,7 @@ function showTab(name, el) {
     if (name === 'graph') loadGraph();
     if (name === 'vault') loadEvidence();
     if (name === 'cases') loadCases();
+    if (name === 'contacts') loadContacts();
     if (name === 'reports') loadReports();
     if (name === 'community') loadCommunity();
     if (name === 'export') loadConversations(true);
@@ -1554,6 +1573,111 @@ async function moderateCommunity(id, status) {
     try {
         await api('/api/community/' + id, { method: 'PATCH', body: JSON.stringify({ status }) });
         showToast('Status set to ' + status); loadCommunity();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Contacts, persistent memory and classification ---
+function classBadge(c) {
+    if (!c || !c.primary_category) return '<span class="badge badge-muted">Unclassified</span>';
+    const pct = Math.round((c.confidence || 0) * 100);
+    return '<span class="badge badge-ch">' + esc(c.primary_label || c.primary_category) + '</span><div class="muted">' + esc(c.label || '') + ' (' + pct + '%)</div>';
+}
+
+async function loadContacts() {
+    const tbody = document.getElementById('contacts-body');
+    try {
+        const q = (document.getElementById('contact-q').value || '').trim();
+        const data = await api('/api/contacts?limit=200' + (q ? '&q=' + encodeURIComponent(q) : ''));
+        tbody.innerHTML = data.items.length ? data.items.map(c => '<tr>' +
+            '<td><b>' + esc(c.normalized_phone || c.phone_number) + '</b>' + (c.display_name ? '<div class="muted">' + esc(c.display_name) + '</div>' : '') + '</td>' +
+            '<td>' + esc(c.platform) + '</td>' +
+            '<td>' + classBadge(c.classification) + '</td>' +
+            '<td>' + esc((c.classification && c.classification.label) || '-') + '</td>' +
+            '<td>' + (c.case_id ? '#' + c.case_id : '-') + '</td><td>' + c.message_count + '</td>' +
+            '<td>' + esc(fmtDate(c.last_seen_at)) + '</td>' +
+            '<td><button class="btn btn-sm" onclick="openContact(' + c.id + ')">Profile</button></td></tr>').join('')
+            : '<tr><td colspan="8" class="empty-state">No contacts yet. Messages from new numbers create contact profiles automatically.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function openContact(contactId) {
+    try {
+        const c = await api('/api/contacts/' + contactId);
+        window._openContact = c;
+        document.getElementById('contact-detail-card').style.display = 'block';
+        document.getElementById('contact-detail-title').textContent = (c.normalized_phone || c.phone_number) + ' - ' + c.platform;
+        const cls = c.classification || {};
+        const mem = (c.memory_detail && c.memory_detail.memory) || {};
+        const facts = (c.memory_detail && c.memory_detail.facts) || {};
+        const list = (items) => items && items.length ? '<ul style="margin:4px 0 10px 18px;font-size:13px">' + items.map(x => '<li>' + esc(typeof x === 'string' ? x : (x.text || '')) + '</li>').join('') + '</ul>' : '<div class="muted" style="margin-bottom:10px">None yet.</div>';
+        let html = '<div class="chips">' +
+            '<span class="chip">Contact ID: <b>' + esc(c.contact_uid) + '</b></span>' +
+            '<span class="chip">Phone: <b>' + esc(c.phone_number || c.normalized_phone) + '</b></span>' +
+            '<span class="chip">Platform: <b>' + esc(c.platform) + '</b></span>' +
+            '<span class="chip">First seen: <b>' + esc(fmtDate(c.first_seen_at)) + '</b></span>' +
+            '<span class="chip">Last seen: <b>' + esc(fmtDate(c.last_seen_at)) + '</b></span>' +
+            '<span class="chip">Messages: <b>' + c.message_count + '</b></span>' +
+            '<span class="chip">Conversations: <b>' + c.conversation_count + '</b></span>' +
+            '<span class="chip">Case: <b>' + (c.case_id ? '#' + c.case_id : 'none') + '</b></span></div>' +
+            '<h3>Scam classification</h3>' +
+            '<div class="chips"><span class="chip">Primary: <b>' + esc(cls.primary_label || 'Unclassified') + '</b></span>' +
+            '<span class="chip">Assessment: <b>' + esc(cls.label || 'Unclassified') + '</b></span>' +
+            '<span class="chip">Confidence: <b>' + Math.round((cls.confidence || 0) * 100) + '%</b></span>' +
+            '<span class="chip">Secondary: <b>' + esc((cls.secondary_labels || []).join(', ') || 'none') + '</b></span></div>' +
+            '<p class="muted">First detected: ' + esc(fmtDate(cls.first_detected_at)) + ' | Last classified: ' + esc(fmtDate(cls.last_classified_at)) + '. This is an assessment, not a legal determination.</p>' +
+            '<button class="btn btn-sm btn-ghost" onclick="reclassifyContact(' + c.id + ')">Re-classify now</button>' +
+            '<h3>Long-term memory summary</h3><div class="form-row"><textarea readonly>' + esc(mem.long_term_summary || 'No summary yet.') + '</textarea></div>' +
+            '<p class="muted">Memory updated: ' + esc(fmtDate(mem.last_updated)) + '</p>' +
+            '<h3>What the contact said</h3>' + list(facts.contact_statements) +
+            '<h3>What PackieAI (victim persona) said</h3>' + list(facts.packieai_statements) +
+            '<h3>Unresolved topics</h3>' + list(mem.unresolved_topics) +
+            '<h3>Shared indicators</h3>' + list(facts.shared_indicators) +
+            '<h3>Message history</h3>' +
+            '<div class="row" style="margin-bottom:8px">' +
+            '<select id="cm-direction"><option value="">All messages</option><option value="inbound">Incoming (contact)</option><option value="outbound">Outgoing (PackieAI)</option></select>' +
+            '<input class="search-box" id="cm-q" placeholder="Search message text">' +
+            '<input class="search-box" id="cm-start" type="date" title="From date">' +
+            '<input class="search-box" id="cm-end" type="date" title="To date">' +
+            '<button class="btn btn-sm btn-ghost" onclick="loadContactMessages(' + c.id + ')">Filter</button></div>' +
+            '<div id="contact-messages"><div class="empty-state">Loading...</div></div>' +
+            '<h3>Classification history</h3>' + ((c.classification_history || []).length ? '<table><thead><tr><th>When</th><th>Category</th><th>Confidence</th><th>Assessment</th><th>Current</th><th>Supporting messages</th></tr></thead><tbody>' +
+                c.classification_history.map(h => '<tr><td>' + esc(fmtDate(h.created_at)) + '</td><td>' + esc(h.display_name || h.category) + (h.is_primary ? ' <span class="badge badge-ch">primary</span>' : '') + '</td><td>' + Math.round((h.confidence || 0) * 100) + '%</td><td>' + esc(h.label) + '</td><td>' + (h.is_current ? 'yes' : 'no') + '</td><td>' + (h.supporting_message_ids || []).map(x => '#' + x).join(', ') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No classification history.</div>');
+        if (c.case) {
+            html += '<h3>Investigation case ' + esc(c.case.case_number) + ' (' + esc(c.case.status) + ')</h3>' +
+                '<div class="chips"><span class="chip">Status: <b>' + esc(c.case.status) + '</b></span><span class="chip">Priority: <b>' + esc(c.case.priority) + '</b></span>' +
+                '<span class="chip">Evidence: <b>' + (c.case.evidence || []).length + '</b></span><span class="chip">Timeline events: <b>' + (c.case.timeline || []).length + '</b></span></div>' +
+                '<div class="row" style="margin-top:8px"><button class="btn btn-sm btn-ghost" onclick="openCase(' + c.case.id + ')">Open in Cases tab</button>' +
+                '<button class="btn btn-sm" onclick="generateCaseReport(' + c.case.id + ')">Generate PDF report</button></div>';
+        } else {
+            html += '<h3>Investigation case</h3><div class="muted">No case linked yet.</div>';
+        }
+        document.getElementById('contact-detail').innerHTML = html;
+        loadContactMessages(c.id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadContactMessages(contactId) {
+    const box = document.getElementById('contact-messages');
+    try {
+        const params = new URLSearchParams({ limit: '300' });
+        const dir = document.getElementById('cm-direction').value;
+        const q = document.getElementById('cm-q').value.trim();
+        const start = document.getElementById('cm-start').value;
+        const end = document.getElementById('cm-end').value;
+        if (dir) params.set('direction', dir);
+        if (q) params.set('q', q);
+        if (start) params.set('start', start);
+        if (end) params.set('end', end + 'T23:59:59');
+        const data = await api('/api/contacts/' + contactId + '/messages?' + params.toString());
+        box.innerHTML = data.items.length ? '<table><thead><tr><th>When</th><th>Direction</th><th>Conversation</th><th>Message</th></tr></thead><tbody>' +
+            data.items.map(m => '<tr><td>' + esc(fmtDate(m.created_at)) + '</td><td>' + (m.direction === 'inbound' ? '<span class="badge badge-scam">contact</span>' : '<span class="badge badge-safe">PackieAI</span>') + '</td><td>#' + m.conversation_id + '</td><td>' + esc(m.text || '') + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty-state">No messages match this filter.</div>';
+    } catch (err) { box.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>'; }
+}
+
+async function reclassifyContact(contactId) {
+    try {
+        await api('/api/contacts/' + contactId + '/classify', { method: 'POST' });
+        showToast('Classification updated'); openContact(contactId); loadContacts();
     } catch (err) { showToast(err.message, 'error'); }
 }
 

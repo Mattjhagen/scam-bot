@@ -15,6 +15,7 @@ from .api.routes import router
 from .api.messaging_routes import router as messaging_router
 from .api.admin_routes import router as admin_router
 from .api.platform_routes import router as platform_router
+from .api.contact_routes import router as contact_router
 from .messaging.personas import seed_personas
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -77,6 +78,7 @@ app.include_router(router)
 app.include_router(messaging_router)
 app.include_router(admin_router)
 app.include_router(platform_router)
+app.include_router(contact_router)
 
 
 @app.get("/")

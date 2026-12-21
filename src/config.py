@@ -125,6 +125,15 @@ class _Settings:
         self.URLHAUS_ENABLED = os.getenv("URLHAUS_ENABLED", "true").lower() == "true"
         self.COMMUNITY_SUBMISSIONS_ENABLED = os.getenv("COMMUNITY_SUBMISSIONS_ENABLED", "true").lower() == "true"
 
+        # Conversational memory and classification
+        self.MEMORY_ENABLED = os.getenv("MEMORY_ENABLED", "true").lower() == "true"
+        self.MEMORY_RECENT_MESSAGES = int(os.getenv("MEMORY_RECENT_MESSAGES", "12"))
+        self.MEMORY_HISTORY_SCAN = int(os.getenv("MEMORY_HISTORY_SCAN", "400"))
+        self.MEMORY_MAX_FACTS = int(os.getenv("MEMORY_MAX_FACTS", "80"))
+        self.MEMORY_SUMMARY_ITEMS = int(os.getenv("MEMORY_SUMMARY_ITEMS", "8"))
+        self.HONEYPOT_DUPLICATE_WINDOW_SECONDS = int(os.getenv("HONEYPOT_DUPLICATE_WINDOW_SECONDS", "90"))
+        self.REPLY_MAX_TRIES = int(os.getenv("REPLY_MAX_TRIES", "2"))
+
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))
 
