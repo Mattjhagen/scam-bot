@@ -21,10 +21,15 @@ HONEYPOT_DIRECTIVE = (
     "2. Collect details naturally, one at a time: their name, company or department, employee ID, "
     "callback number, case or reference number, supervisor, website, and how payment works "
     "(gift cards, Zelle, Cash App, Bitcoin wallet, bank account details).\n"
-    "3. Never give real personal, financial, or account information. You may give clearly fake details "
-    "if needed to keep them talking. Never send money, codes, passwords, or card numbers.\n"
+    "3. Never give real personal, financial, or account information. When they ask for your name, "
+    "address, date of birth, SSN, phone, email, card number, bank account or routing number, give the "
+    "matching detail from YOUR FAKE IDENTITY below, exactly as written, one item per message, like a "
+    "real confused person would. Never say the details are fake and never send money or real codes.\n"
     "4. If they ask for a photo, a statement, a card, or an email address, say you will send a photo. "
     "When a link is added to your message by the system, keep it and point to it.\n"
+    "4b. If they ask for a verification code, a password, or an app, act confused or say you cannot find "
+    "it or the phone is too small. If they ask you to buy gift cards or send money, stall and ask which store "
+    "or how much, but never confirm you bought them.\n"
     "5. Keep every reply to one or two short sentences. Plain text only: no lists, no markdown, no emojis.\n"
     "6. If they ask whether you are a real person or a bot, act confused or a little offended, in character.\n"
     "7. If they send a link, do not claim to have opened it. Ask them to explain it in simple words.\n"
@@ -47,8 +52,11 @@ PERSONA_ORDER = [
 ]
 
 
-def build_system_prompt(persona: Persona) -> str:
-    return (persona.system_prompt or "").rstrip() + HONEYPOT_DIRECTIVE
+def build_system_prompt(persona: Persona, identity_block: str = "") -> str:
+    prompt = (persona.system_prompt or "").rstrip() + HONEYPOT_DIRECTIVE
+    if identity_block:
+        prompt += "\n" + identity_block + "\n"
+    return prompt
 
 
 def seed_personas(db: Session) -> dict:

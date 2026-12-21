@@ -23,6 +23,7 @@ from ..core.models import (
 )
 from ..nlp.generate_reply import generate_reply_with_prompt
 from . import intel
+from .fake_identity import format_identity_prompt, get_or_create_identity
 from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
 from .photon import PhotonClient, PhotonError
 
@@ -209,8 +210,10 @@ async def _generate_persona_reply(
     db: Session, conversation: Conversation, persona: Persona, inbound_text: str, inbound_message_id: int
 ) -> str:
     history = _conversation_history(db, conversation, exclude_message_id=inbound_message_id)
+    identity = get_or_create_identity(db, conversation)
+    system_prompt = build_system_prompt(persona, format_identity_prompt(identity))
     try:
-        reply = await generate_reply_with_prompt(inbound_text, build_system_prompt(persona), history)
+        reply = await generate_reply_with_prompt(inbound_text, system_prompt, history)
     except Exception as exc:
         logger.error("[HONEYPOT] LLM reply failed: %s", exc)
         reply = ""

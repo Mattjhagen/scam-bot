@@ -211,6 +211,8 @@ def test_honeypot_imessage_flow(client, monkeypatch):
         assert reply_mock.await_count == 1
         system_prompt = reply_mock.await_args.args[1]
         assert "HONEYPOT MISSION" in system_prompt
+        assert "YOUR FAKE IDENTITY" in system_prompt
+        assert "Social Security Number" in system_prompt and "routing number" in system_prompt
 
         # Duplicate delivery is acknowledged and does not reply twice
         dup = _post_webhook(client, event)
@@ -230,6 +232,12 @@ def test_honeypot_imessage_flow(client, monkeypatch):
             "elderly_cardholder", "eccentric_grandma", "confused_cia_agent",
             "confused_tech_guy", "bureaucratic_clerk",
         }
+        # Fake identity is created once and saved on the conversation
+        from src.messaging.fake_identity import luhn_valid
+        ident = (conv.metadata_json or {}).get("identity")
+        assert ident and luhn_valid(ident["card_number"])
+        assert re.match(r"^\d{3}-\d{2}-\d{4}$", ident["ssn"])
+        assert re.match(r"^\d{9}$", ident["routing_number"])
         assert conv.message_count == 2
         messages = db.query(ConversationMessage).filter_by(conversation_id=conv.id).order_by(ConversationMessage.id).all()
         assert [m.direction for m in messages] == ["inbound", "outbound"]
@@ -351,6 +359,51 @@ def test_ignores_agent_messages_groups_and_unknown_events(client, monkeypatch):
         assert db.query(Conversation).count() == 0
     finally:
         db.close()
+
+
+def test_fake_identity_is_valid_and_consistent():
+    from src.messaging.fake_identity import (
+        generate_identity, luhn_valid,
+    )
+
+    a = generate_identity("+15557650101|imessage", "elderly_cardholder")
+    b = generate_identity("+15557650101|imessage", "elderly_cardholder")
+    c = generate_identity("+15557650999|imessage", "elderly_cardholder")
+    assert a == b
+    assert a["card_number"] != c["card_number"]
+    assert luhn_valid(a["card_number"]) and len(a["card_number"]) == 16
+    assert a["card_number"].startswith("4")
+    assert re.match(r"^\d{3}-\d{2}-\d{4}$", a["ssn"])
+    area = int(a["ssn"][:3])
+    assert 100 <= area <= 899 and area != 666
+    routing = a["routing_number"]
+    assert re.match(r"^\d{9}$", routing)
+    digits = [int(d) for d in routing]
+    assert (3 * (digits[0] + digits[3] + digits[6]) + 7 * (digits[1] + digits[4] + digits[7]) + (digits[2] + digits[5] + digits[8])) % 10 == 0
+    assert a["zip"] and a["state"] and a["address"] and a["email"].count("@") == 1
+
+
+def test_fake_identity_stays_same_for_same_conversation(client, monkeypatch):
+    monkeypatch.setattr(settings, "PHOTON_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    fake = _make_fake_photon()
+    reply_mock = AsyncMock(return_value="Sure, dear.")
+    with patch("src.messaging.agent.photon_client", fake), \
+         patch("src.messaging.agent.generate_reply_with_prompt", reply_mock):
+        e1 = _event(content={"type": "text", "format": "plain", "text": "What is your social security number?"})
+        assert _post_webhook(client, e1).status_code == 200
+        e2 = _event(
+            event_id="pho_evt_2", message_id="pho_msg_in_2",
+            content={"type": "text", "format": "plain", "text": "And your card number and address?"},
+        )
+        assert _post_webhook(client, e2).status_code == 200
+    prompts = [call.args[1] for call in reply_mock.await_args_list]
+    assert len(prompts) == 2
+    import re as _re
+    ssn1 = _re.search(r"Social Security Number: ([0-9-]+)", prompts[0]).group(1)
+    ssn2 = _re.search(r"Social Security Number: ([0-9-]+)", prompts[1]).group(1)
+    card1 = _re.search(r"Debit card: (\d+)", prompts[0]).group(1)
+    card2 = _re.search(r"Debit card: (\d+)", prompts[1]).group(1)
+    assert ssn1 == ssn2 and card1 == card2
 
 
 def test_random_persona_sticks_to_same_number_and_picks_its_photo(client, monkeypatch):
