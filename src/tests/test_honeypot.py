@@ -226,7 +226,10 @@ def test_honeypot_imessage_flow(client, monkeypatch):
         assert conv.is_scam is True
         assert conv.scam_score >= 0.5
         assert conv.scam_type == "bank_fraud"
-        assert conv.persona_key == settings.MESSAGING_PERSONA
+        assert conv.persona_key in {
+            "elderly_cardholder", "eccentric_grandma", "confused_cia_agent",
+            "confused_tech_guy", "bureaucratic_clerk",
+        }
         assert conv.message_count == 2
         messages = db.query(ConversationMessage).filter_by(conversation_id=conv.id).order_by(ConversationMessage.id).all()
         assert [m.direction for m in messages] == ["inbound", "outbound"]
@@ -348,6 +351,55 @@ def test_ignores_agent_messages_groups_and_unknown_events(client, monkeypatch):
         assert db.query(Conversation).count() == 0
     finally:
         db.close()
+
+
+def test_random_persona_sticks_to_same_number_and_picks_its_photo(client, monkeypatch):
+    monkeypatch.setattr(settings, "PHOTON_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    fake = _make_fake_photon()
+    reply_mock = AsyncMock(return_value="Oh dear, here you go.")
+    picks = iter(["eccentric_grandma", "confused_tech_guy"])
+    with patch("src.messaging.agent.photon_client", fake), \
+         patch("src.messaging.agent.generate_reply_with_prompt", reply_mock), \
+         patch("src.messaging.agent.pick_persona_key", lambda db: next(picks)):
+        # Same number, two messages: persona is chosen once and kept
+        e1 = _event(content={"type": "text", "format": "plain", "text": "Hi, can you send me a photo of your card?"})
+        assert _post_webhook(client, e1).status_code == 200
+        e2 = _event(
+            event_id="pho_evt_2", message_id="pho_msg_in_2",
+            content={"type": "text", "format": "plain", "text": "Please send a photo of the card now."},
+        )
+        assert _post_webhook(client, e2).status_code == 200
+        assert fake.send_text.await_count == 2
+        sent_text = fake.send_text.await_args.kwargs["text"]
+        token = re.search(r"/t/([A-Za-z0-9]+)", sent_text).group(1)
+
+        # A different number gets the next random persona
+        other = _event(
+            event_id="pho_evt_3", message_id="pho_msg_in_3", handle="+15557650999",
+            space_id="pho_spc_9", agent_id="pho_usr_agent_9",
+            content={"type": "text", "format": "plain", "text": "Hello?"},
+        )
+        assert _post_webhook(client, other).status_code == 200
+
+    db = SessionLocal()
+    try:
+        convs = db.query(Conversation).order_by(Conversation.id.asc()).all()
+        assert [c.persona_key for c in convs] == ["eccentric_grandma", "confused_tech_guy"]
+        grandma_id = convs[0].id
+    finally:
+        db.close()
+
+    # The tracked photo matches the conversation's persona
+    page = client.get(f"/t/{token}")
+    assert page.status_code == 200
+    photo = client.get(f"/t/{token}/photo.jpg")
+    assert photo.status_code == 200
+    with open("src/static/photos/eccentric_grandma.jpg", "rb") as f:
+        assert photo.content == f.read()
+
+    # Checking the conversation detail still shows the stored persona
+    detail = client.get(f"/api/conversations/{grandma_id}", headers=API_HEADERS).json()
+    assert detail["persona_key"] == "eccentric_grandma"
 
 
 # --- Tracked evidence links, hits, number pools ---

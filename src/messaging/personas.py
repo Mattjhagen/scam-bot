@@ -1,6 +1,7 @@
 """Default honeypot personas (seeded into the DB, editable from the dashboard)."""
 
 import logging
+import random
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -85,6 +86,20 @@ def seed_personas(db: Session) -> dict:
             fallback.is_default = True
             db.commit()
     return {"added": added}
+
+
+def pick_persona_key(db: Session) -> str:
+    """Choose the persona for a new conversation.
+
+    With RANDOM_PERSONA on, pick randomly among active personas so different
+    numbers meet different characters. The chosen key is stored on the
+    conversation, so the same number keeps the same persona on every message.
+    """
+    if getattr(settings, "RANDOM_PERSONA", True):
+        active = db.query(Persona).filter_by(is_active=True).all()
+        if active:
+            return random.choice(active).key
+    return settings.MESSAGING_PERSONA
 
 
 def get_persona_for_conversation(db: Session, key: Optional[str] = None) -> Optional[Persona]:

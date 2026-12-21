@@ -82,6 +82,8 @@ class _Settings:
         # Persona
         self.DEFAULT_PERSONA = os.getenv("DEFAULT_PERSONA", "elderly_cardholder")
         self.MESSAGING_PERSONA = os.getenv("MESSAGING_PERSONA", "") or self.DEFAULT_PERSONA
+        # Pick a random active persona for each new number (stays the same for that number)
+        self.RANDOM_PERSONA = os.getenv("RANDOM_PERSONA", "true").lower() == "true"
 
         # Photon messaging (iMessage, WhatsApp, SMS)
         self.PHOTON_API_KEY = os.getenv("PHOTON_API_KEY", "")

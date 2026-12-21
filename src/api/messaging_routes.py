@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from ..config import settings
 from ..core.database import SessionLocal
-from ..core.models import TrackedHit, TrackedLink, WebhookEvent
+from ..core.models import Conversation, TrackedHit, TrackedLink, WebhookEvent
 from ..messaging.agent import process_webhook_event_async
 from ..messaging.photon import verify_photon_webhook
 
@@ -139,11 +139,17 @@ def record_hit(db, link: TrackedLink, request: Request, hit_type: str = "link") 
 PHOTO_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "photos")
 
 
-def _photo_filename() -> str:
-    name = os.path.basename(getattr(settings, "TRACKED_PHOTO", "") or "elderly_cardholder.jpg")
-    if not os.path.isfile(os.path.join(PHOTO_DIR, name)):
-        name = "elderly_cardholder.jpg"
-    return name
+def _photo_filename(persona_key: str = "") -> str:
+    """Photo for the conversation's persona (src/static/photos/<persona_key>.jpg)."""
+    candidates = []
+    if persona_key:
+        candidates.append(os.path.basename(persona_key) + ".jpg")
+    candidates.append(os.path.basename(getattr(settings, "TRACKED_PHOTO", "") or "elderly_cardholder.jpg"))
+    candidates.append("elderly_cardholder.jpg")
+    for name in candidates:
+        if name and os.path.isfile(os.path.join(PHOTO_DIR, name)):
+            return name
+    return "elderly_cardholder.jpg"
 
 
 def _photo_page_html(token: str, label: str, base_url: str = "") -> str:
@@ -239,10 +245,14 @@ async def tracked_photo(token: str):
         link = db.query(TrackedLink).filter_by(token=token).first()
         if not link:
             return Response(content="Not found", status_code=404, media_type="text/plain")
+        persona_key = ""
+        if link.conversation_id:
+            conv = db.query(Conversation).filter_by(id=link.conversation_id).first()
+            persona_key = conv.persona_key if conv else ""
     finally:
         db.close()
     return FileResponse(
-        os.path.join(PHOTO_DIR, _photo_filename()),
+        os.path.join(PHOTO_DIR, _photo_filename(persona_key)),
         media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=3600"},
     )

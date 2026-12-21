@@ -23,7 +23,7 @@ from ..core.models import (
 )
 from ..nlp.generate_reply import generate_reply_with_prompt
 from . import intel
-from .personas import build_system_prompt, get_persona_for_conversation, seed_personas
+from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
 from .photon import PhotonClient, PhotonError
 
 logger = logging.getLogger("scambot.honeypot")
@@ -282,7 +282,7 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             peer_handle=peer_handle,
             peer_user_id=sent_by.get("id"),
             peer_display_name=(sent_by.get("metadata") or {}).get("displayName") if isinstance(sent_by.get("metadata"), dict) else None,
-            persona_key=None if trusted else settings.MESSAGING_PERSONA,
+            persona_key=None if trusted else pick_persona_key(db),
             mode="trusted" if trusted else "honeypot",
             status="active",
             first_message_at=now,
