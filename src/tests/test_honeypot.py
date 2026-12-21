@@ -402,6 +402,12 @@ def test_tracked_link_hits_geo_and_pools(client, monkeypatch):
     assert hit.status_code == 200
     assert "text/html" in hit.headers["content-type"]
     assert f"/t/{token}.png" in hit.text  # tracking pixel embedded
+    assert f"/t/{token}/photo.jpg" in hit.text  # shows a photo of a person, not a card
+
+    photo = client.get(f"/t/{token}/photo.jpg")
+    assert photo.status_code == 200
+    assert photo.headers["content-type"] == "image/jpeg"
+    assert client.get("/t/does-not-exist/photo.jpg").status_code == 404
 
     # Link-preview bot fetches it -> flagged as bot, not used for location
     bot_hit = client.get(f"/t/{token}", headers={"user-agent": "facebookexternalhit/1.1"})
