@@ -423,6 +423,18 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     conversation.last_message_at = now
     db.flush()
 
+    # Honeypot Distribution Center: reliable campaign attribution (dedicated number or reference code).
+    if contact is not None:
+        try:
+            from ..distribution.attribution import attribute_inbound
+            attribute_inbound(
+                db, conversation, contact,
+                received_handle=received_by.get("handle") or "",
+                inbound_text=inbound_text,
+            )
+        except Exception as exc:
+            logger.warning("[DISTRIBUTION] Attribution hook failed: %s", type(exc).__name__)
+
     # Prompt-injection attempt in untrusted inbound text: record a label-only audit event.
     injection_labels = scan_prompt_injection(inbound_text)
     if injection_labels:

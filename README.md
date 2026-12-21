@@ -150,6 +150,15 @@ Setup steps and API reference: [docs/SETTINGS.md](docs/SETTINGS.md).
 - **Deploy configs**: hardened Caddyfile (headers, body cap), Docker Compose (private network, read-only app container, dropped capabilities, proxy IP pinning) and systemd unit (unprivileged user, filesystem/privilege restrictions).
 - **Never trust the default `.env.example` values in production**: set a long random `API_KEY`, `PHOTON_WEBHOOK_SECRET`, Cloudflare Access (`CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`) and `ENV=production`.
 
+## Honeypot Distribution Center
+
+- **Dashboard tab**: **HONEYPOT DISTRIBUTION** with Opportunity Discovery (cards with source links, score 0-100, reasons, disadvantages, recommended action, filters, manual add), Generated Scripts (copy/edit/regenerate), Distribution Tracker (manual campaign records, landing page, attributions, removal status) and Performance Analytics.
+- **Honest research**: verified catalog checked on 2026-12-21 with source links. No external public directory/forum was verified to allow publishing a researcher's own honeypot number in advance, so those platforms are listed with their rules and rated **Not recommended** (score capped at 25). Owned properties (own research page, own GitHub repo) and research-partnership outreach are the recommended routes. AI suggestions are unverified until an admin checks them.
+- **Seven script formats** include the dedicated `HONEYPOT_CONTACT_NUMBER`, identify a controlled scam-research line and pass a safety filter (no victim impersonation, no money/credential solicitation). AI is optional; safe templates are the fallback.
+- **Never auto-publishes**: no endpoint submits or publishes anything. Placements are recorded manually.
+- **Attribution**: dedicated campaign number, message reference code (`DC-XXXXXX`) or manual admin link only - never IP addresses. Attributed contacts stay connected to their contact, case, classification, messages, isolated memory, intel and evidence.
+- **Docs**: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
+
 ## Synthetic test personas
 
 - **Optional provider**: FakeAddressGenerator.com adapter (`GET /api/testing/address`). Docs publish the request only; no response schema or auth is documented. A live check on 2026-12-21 got a Cloudflare 403 challenge, so the adapter reports that honestly and never invents a result.

@@ -150,6 +150,11 @@ class _Settings:
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))
 
+        # --- Honeypot Distribution Center ---
+        # Dedicated public research/honeypot number used in generated scripts. Keep it separate from personal numbers.
+        self.HONEYPOT_CONTACT_NUMBER = os.getenv("HONEYPOT_CONTACT_NUMBER", "").strip()
+        self.DISTRIBUTION_AI_ENABLED = os.getenv("DISTRIBUTION_AI_ENABLED", "true").lower() == "true"
+
         # --- Security hardening ---
         self.MAX_REQUEST_BYTES = int(os.getenv("MAX_REQUEST_BYTES", "1000000"))
         self.MAX_UPLOAD_REQUEST_BYTES = int(os.getenv("MAX_UPLOAD_REQUEST_BYTES", "12000000"))

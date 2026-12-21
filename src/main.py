@@ -19,6 +19,7 @@ from .api.contact_routes import router as contact_router
 from .api.settings_routes import router as settings_router
 from .api.synthetic_routes import router as synthetic_router
 from .api.security_routes import router as security_router
+from .api.distribution_routes import router as distribution_router
 from .core.cf_access import cloudflare_access_middleware
 from .core.security import security_middleware
 from .messaging.personas import seed_personas
@@ -95,6 +96,7 @@ app.include_router(contact_router)
 app.include_router(settings_router)
 app.include_router(synthetic_router)
 app.include_router(security_router)
+app.include_router(distribution_router)
 
 
 @app.get("/")

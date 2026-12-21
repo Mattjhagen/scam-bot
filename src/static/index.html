@@ -214,6 +214,13 @@
             .card { padding: 16px; }
             th, td { padding: 10px; }
         }
+
+        .dist-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+        .dist-card { border: 1px solid var(--border); border-radius: 14px; padding: 16px; background: rgba(255, 255, 255, 0.03); display: flex; flex-direction: column; gap: 7px; }
+        .dist-url { word-break: break-all; font-size: 12px; }
+        .dist-script { white-space: pre-wrap; background: rgba(7, 11, 20, 0.6); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 13px; line-height: 1.5; }
+        .dist-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+        summary.muted { font-size: 13px; }
     </style>
 </head>
 <body>
@@ -256,6 +263,7 @@
         <button class="tab" onclick="showTab('contacts', this)">Contacts</button>
         <button class="tab" onclick="showTab('synthetic', this)">Synthetic Personas</button>
         <button class="tab" onclick="showTab('security', this)">Security</button>
+        <button class="tab" onclick="showTab('distribution', this)">HONEYPOT DISTRIBUTION</button>
         <button class="tab" onclick="showTab('reports', this)">Reports</button>
         <button class="tab" onclick="showTab('community', this)">Community</button>
         <button class="tab" onclick="showTab('export', this)">Export</button>
@@ -549,6 +557,104 @@
             <h2>Recent Security Events</h2>
             <div class="chips" id="security-counts" style="margin-bottom:10px"></div>
             <table><thead><tr><th>Time</th><th>Kind</th><th>Severity</th><th>IP</th><th>Method / Path</th><th>Status</th><th>Detail</th></tr></thead><tbody id="security-events"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+    </div>
+
+    <!-- Honeypot Distribution Center -->
+    <div id="distribution" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Honeypot Distribution Center</h2><button class="btn btn-sm btn-ghost" onclick="loadDistribution()">Refresh all</button></div>
+            <div class="chips" id="dist-overview"><span class="chip">Loading...</span></div>
+            <p class="muted" id="dist-research-note" style="margin-top:10px"></p>
+            <p class="muted" style="margin-top:6px"><b>Nothing is auto-published.</b> PackieAI never submits the number anywhere. You publish manually on a platform that allows it, then record the placement in the tracker. Use a dedicated research number, never a personal number.</p>
+        </div>
+
+        <div class="card">
+            <div class="spread"><h2>A. Opportunity Discovery</h2>
+                <div class="row">
+                    <input class="search-box" id="dist-discover-q" placeholder="Research query (optional)" style="width:220px">
+                    <label class="muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="dist-use-ai"> AI suggestions</label>
+                    <button class="btn btn-sm" onclick="discoverDist()">Discover / refresh catalog</button>
+                </div>
+            </div>
+            <p class="muted" style="margin-bottom:10px">Verified catalog entries are real pages checked on 2026-12-21 with source links. AI suggestions are unverified and stay <b>Not recommended</b> until you check the source and policy. High potential volume never overrides platform rules.</p>
+            <div class="row" style="margin-bottom:12px">
+                <input class="search-box" id="dist-q" placeholder="Search name, category, description" onkeydown="if(event.key==='Enter')loadDistOpportunities()">
+                <select id="dist-category"><option value="">All categories</option></select>
+                <select id="dist-geography"><option value="">All geographies</option></select>
+                <select id="dist-sort">
+                    <option value="score">Sort: lead score</option>
+                    <option value="volume_likelihood">Sort: contact likelihood (safety still applies)</option>
+                    <option value="name">Sort: name</option>
+                    <option value="updated">Sort: recently updated</option>
+                </select>
+                <input class="search-box" id="dist-min-score" type="number" min="0" max="100" placeholder="Min score" style="width:110px">
+                <button class="btn btn-sm btn-ghost" onclick="loadDistOpportunities()">Apply filters</button>
+            </div>
+            <details style="margin-bottom:14px">
+                <summary class="muted" style="cursor:pointer">Add an opportunity manually (source URL required)</summary>
+                <div class="form-row" style="margin-top:10px">
+                    <input id="dist-add-name" placeholder="Platform name">
+                    <input id="dist-add-url" placeholder="https://platform.example/page">
+                    <input id="dist-add-category" placeholder="Category (e.g. Owned research page)">
+                    <input id="dist-add-geography" placeholder="Geographic reach (e.g. Global)">
+                    <input id="dist-add-source" placeholder="Source URL(s) - comma or newline separated (required)">
+                    <input id="dist-add-tos" placeholder="Terms / policy note (required for verified)">
+                    <input id="dist-add-note" placeholder="Source note (what you checked and when)">
+                    <textarea id="dist-add-desc" placeholder="Description, audience, submission method, risks"></textarea>
+                    <label class="muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="dist-add-phone"> External phone numbers are permitted (only tick after checking the policy)</label>
+                    <label class="muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="dist-add-outreach"> Outreach is permitted</label>
+                    <select id="dist-add-verification"><option value="needs_review">Policy not verified</option><option value="verified_policy">Policy verified by admin</option><option value="verified">Verified by admin</option></select>
+                    <button class="btn btn-sm" onclick="addDistOpportunity()">Add opportunity</button>
+                </div>
+            </details>
+            <div id="dist-opps" class="dist-grid"><div class="empty-state">Loading opportunities...</div></div>
+        </div>
+
+        <div class="card">
+            <div class="spread"><h2>B. Generated Scripts</h2><button class="btn btn-sm btn-ghost" onclick="loadDistScripts()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Every script includes the dedicated honeypot number and identifies the line as a controlled scam-research / fraud-reporting channel. Copy, edit before publishing, or regenerate. Safety checks reject missing numbers, false victim claims, and requests for money, credentials or sensitive data.</p>
+            <div id="dist-scripts"><div class="empty-state">No scripts yet. Open an opportunity and click "Generate scripts".</div></div>
+        </div>
+
+        <div class="card">
+            <div class="spread"><h2>C. Distribution Tracker</h2><button class="btn btn-sm btn-ghost" onclick="loadDistCampaigns();loadDistAttributions()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Record a placement only after YOU publish it yourself on a platform that permits it. Each campaign gets a reference code (DC-XXXXXX) and a public instruction page at <code>/d/&lt;code&gt;</code>. Never use IP addresses for attribution.</p>
+            <div class="form-row">
+                <select id="dist-camp-opp"><option value="">Optional: linked opportunity</option></select>
+                <input id="dist-camp-platform" placeholder="Platform (required if no opportunity)">
+                <input id="dist-camp-name" placeholder="Campaign name">
+                <input id="dist-camp-url" placeholder="Publication URL (https://...)">
+                <input id="dist-camp-published" type="datetime-local" title="Date published">
+                <input id="dist-camp-number" placeholder="Honeypot contact number">
+                <select id="dist-camp-status"><option value="planned">planned</option><option value="active">active</option><option value="paused">paused</option><option value="removed">removed</option></select>
+                <input id="dist-camp-notes" placeholder="Notes">
+                <button class="btn btn-sm" onclick="createDistCampaign()">Record placement</button>
+            </div>
+            <table><thead><tr><th>Campaign ID</th><th>Platform / name</th><th>Publication URL</th><th>Contact number</th><th>Published</th><th>Status</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="dist-campaigns-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody></table>
+            <h3>Incoming contact attribution</h3>
+            <p class="muted" style="margin-bottom:8px">Automatic attribution uses a dedicated campaign number or a reference code in the message. You can also link a contact, conversation or call manually. IP addresses and landing-page visits are never used.</p>
+            <div class="form-row">
+                <select id="dist-attr-campaign"><option value="">Campaign (required)</option></select>
+                <input id="dist-attr-contact" placeholder="Contact ID (optional)">
+                <input id="dist-attr-conv" placeholder="Conversation ID (optional)">
+                <input id="dist-attr-call" placeholder="Call SID (optional)">
+                <input id="dist-attr-notes" placeholder="Why is this link reliable?">
+                <button class="btn btn-sm" onclick="manualDistAttribution()">Link manually</button>
+            </div>
+            <table><thead><tr><th>Campaign</th><th>Contact / case</th><th>Conversation / call</th><th>Method</th><th>Outcome</th><th>Notes</th><th>Created</th></tr></thead><tbody id="dist-attributions-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+
+        <div class="card">
+            <div class="spread"><h2>D. Performance Analytics</h2><button class="btn btn-sm btn-ghost" onclick="loadDistAnalytics()">Refresh</button></div>
+            <div class="stats" id="dist-stats"></div>
+            <p class="muted" id="dist-analytics-disclaimer" style="margin-bottom:12px"></p>
+            <h3>Per campaign</h3>
+            <table><thead><tr><th>Campaign</th><th>Platform</th><th>Status</th><th>Incoming</th><th>Suspicious</th><th>Confirmed indicators</th><th>False positives</th><th>Avg time to first contact (h)</th><th>Intelligence generated</th><th>Scam categories</th></tr></thead><tbody id="dist-analytics-body"><tr><td colspan="10" class="empty-state">Loading...</td></tr></tbody></table>
+            <h3>Incoming contacts by source</h3>
+            <table><thead><tr><th>Source</th><th>Incoming</th><th>Suspicious</th><th>Confirmed indicators</th><th>False positives</th></tr></thead><tbody id="dist-source-body"><tr><td colspan="5" class="empty-state">No data.</td></tr></tbody></table>
+            <h3>Scam category distribution</h3>
+            <div class="chips" id="dist-cat-body"><span class="chip">No classified contacts yet</span></div>
         </div>
     </div>
 
@@ -857,6 +963,7 @@ function showTab(name, el) {
     if (name === 'contacts') loadContacts();
     if (name === 'synthetic') loadSynthetic();
     if (name === 'security') loadSecurity();
+    if (name === 'distribution') loadDistribution();
     if (name === 'reports') loadReports();
     if (name === 'community') loadCommunity();
     if (name === 'export') loadConversations(true);
@@ -1550,6 +1657,7 @@ async function openCase(caseId) {
             '<h3>Conversations</h3>' + (c.conversations.length ? '<table><thead><tr><th>ID</th><th>Channel</th><th>Handle</th><th>Messages</th><th>Scam type</th></tr></thead><tbody>' +
                 c.conversations.map(x => '<tr><td>' + x.id + '</td><td>' + esc(x.channel) + '</td><td>' + esc(x.peer_handle) + '</td><td>' + x.message_count + '</td><td>' + esc(x.scam_type || '-') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No conversations linked yet.</div>') +
             '<div class="row" style="margin:8px 0"><input class="search-box" id="case-conv-id" placeholder="Conversation ID"><button class="btn btn-sm btn-ghost" onclick="addCaseConversation(' + c.id + ')">Attach conversation</button></div>' +
+            '<h3>Distribution campaign attribution</h3>' + ((c.distribution_attributions || []).length ? '<table><thead><tr><th>Campaign</th><th>Platform</th><th>Method</th><th>Outcome</th><th>Attributed</th></tr></thead><tbody>' + c.distribution_attributions.map(d => '<tr><td><code>' + esc(d.campaign_uid || '-') + '</code></td><td>' + esc(d.platform || '-') + '</td><td>' + esc(d.method) + '</td><td>' + esc(d.outcome) + '</td><td>' + esc(fmtDate(d.created_at)) + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No distribution campaign attribution for this case. Attribution uses dedicated numbers, reference codes or manual links, never IP addresses.</div>') +
             '<h3>Investigation notes</h3>' + (c.notes.length ? '<ul style="margin:0 0 8px 18px;font-size:13px">' + c.notes.map(n => '<li>' + esc(fmtDate(n.created_at)) + ' - ' + esc(n.text) + '</li>').join('') + '</ul>' : '<div class="muted">No notes.</div>') +
             '<div class="row" style="margin:8px 0"><input class="search-box" id="case-note-text" placeholder="Add an investigation note"><button class="btn btn-sm btn-ghost" onclick="addCaseNote(' + c.id + ')">Add note</button></div>' +
             '<h3>Evidence (' + c.evidence.length + ')</h3>' + (c.evidence.length ? '<table><thead><tr><th>Evidence ID</th><th>Type</th><th>Status</th><th>Collected</th><th>SHA-256</th></tr></thead><tbody>' +
@@ -2075,6 +2183,429 @@ async function deleteSynthetic(id) {
         await api('/api/synthetic/personas/' + id, { method: 'DELETE' });
         showToast('Synthetic persona deleted'); document.getElementById('synthetic-detail').innerHTML = ''; loadSynthetic();
     } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Honeypot Distribution Center ---
+const DIST = { opps: [], scripts: [], campaigns: [], attributions: [], overview: null, editScriptId: null };
+
+function distChip(k, v) { return '<span class="chip">' + esc(k) + ': <b>' + esc(v) + '</b></span>'; }
+function distSafeUrl(u) { return /^https?:\/\//i.test(u || '') ? u : '#'; }
+function distRatingClass(r) {
+    if (r === 'Excellent' || r === 'Good') return 'badge-safe';
+    if (r === 'Moderate') return 'badge-ch';
+    if (r === 'Poor') return 'badge-muted';
+    return 'badge-scam';
+}
+function distStatusClass(s) {
+    if (s === 'published' || s === 'active') return 'badge-safe';
+    if (s === 'rejected' || s === 'removed') return 'badge-scam';
+    if (s === 'contacted' || s === 'saved' || s === 'paused') return 'badge-ch';
+    return 'badge-muted';
+}
+async function copyDistText(text, label) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            document.execCommand('copy'); ta.remove();
+        }
+        showToast(label || 'Copied');
+    } catch (err) {
+        showToast('Copy failed. Select the text and copy it manually.', 'error');
+    }
+}
+
+async function loadDistribution() {
+    await loadDistOverview();
+    await Promise.all([loadDistOpportunities(), loadDistScripts(), loadDistCampaigns(), loadDistAttributions(), loadDistAnalytics()]);
+}
+
+async function loadDistOverview() {
+    try {
+        const o = await api('/api/distribution/overview');
+        DIST.overview = o;
+        document.getElementById('dist-overview').innerHTML =
+            distChip('Honeypot number', o.honeypot_number_configured ? o.honeypot_number : 'NOT SET - scripts blocked') +
+            distChip('Opportunities', o.opportunity_count) +
+            distChip('AI discovery', o.ai_enabled ? 'enabled' : 'disabled') +
+            distChip('AI suggestions', o.by_rating['Not recommended'] || 0) +
+            '<div class="muted" style="width:100%;margin-top:4px">' + esc(o.honeypot_number_hint) + '</div>';
+        document.getElementById('dist-research-note').textContent = o.research_note;
+        const catSel = document.getElementById('dist-category');
+        const curCat = catSel.value;
+        catSel.innerHTML = '<option value="">All categories</option>' + (o.categories || []).map(c => '<option value="' + esc(c) + '"' + (c === curCat ? ' selected' : '') + '>' + esc(c) + '</option>').join('');
+        const geoSel = document.getElementById('dist-geography');
+        const curGeo = geoSel.value;
+        geoSel.innerHTML = '<option value="">All geographies</option>' + (o.geographies || []).map(g => '<option value="' + esc(g) + '"' + (g === curGeo ? ' selected' : '') + '>' + esc(g) + '</option>').join('');
+        const numInput = document.getElementById('dist-camp-number');
+        if (numInput && !numInput.value && o.honeypot_number) numInput.value = o.honeypot_number;
+    } catch (err) {
+        document.getElementById('dist-overview').innerHTML = '<span class="chip">' + esc(err.message) + '</span>';
+    }
+}
+
+async function discoverDist() {
+    const payload = {
+        use_ai: document.getElementById('dist-use-ai').checked,
+        refresh_catalog: true,
+        query: document.getElementById('dist-discover-q').value.trim(),
+    };
+    try {
+        showToast('Researching opportunities...');
+        const res = await api('/api/distribution/discover', { method: 'POST', body: JSON.stringify(payload) });
+        let msg = 'Catalog refreshed: ' + (res.catalog ? (res.catalog.created + ' new, ' + res.catalog.updated + ' updated') : 'skipped') + '.';
+        if (res.ai) msg += ' AI: ' + res.ai.created + ' unverified suggestion(s) added. ' + (res.ai.note || '');
+        showToast(msg);
+        await loadDistOverview(); await loadDistOpportunities();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadDistOpportunities() {
+    const params = new URLSearchParams();
+    const q = document.getElementById('dist-q').value.trim();
+    const cat = document.getElementById('dist-category').value;
+    const geo = document.getElementById('dist-geography').value;
+    const sort = document.getElementById('dist-sort').value;
+    const minScore = document.getElementById('dist-min-score').value;
+    if (q) params.set('q', q);
+    if (cat) params.set('category', cat);
+    if (geo) params.set('geography', geo);
+    if (sort) params.set('sort', sort);
+    if (minScore !== '') params.set('min_score', minScore);
+    params.set('limit', '200');
+    const box = document.getElementById('dist-opps');
+    try {
+        const data = await api('/api/distribution/opportunities?' + params.toString());
+        DIST.opps = data.items || [];
+        if (!DIST.opps.length) {
+            box.innerHTML = '<div class="empty-state">No opportunities match. Click "Discover / refresh catalog" to load the verified research list, or add a lead manually with a source URL.</div>';
+            return;
+        }
+        box.innerHTML = DIST.opps.map(o => {
+            const sources = (o.source_urls || []).map(u => '<a class="link" href="' + esc(distSafeUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + esc(u) + '</a>').join('<br>');
+            const f = o.score_factors || {};
+            const factorText = Object.keys(f).map(k => esc(k.replace(/_/g, ' ')) + ': ' + esc(Math.round(f[k] * 10) / 10)).join(' &middot; ');
+            const aiWarn = o.source === 'ai_suggestion' ? '<div class="muted" style="color:#fda4af"><b>AI suggestion - unverified.</b> Check the site and its rules yourself before any action.</div>' : '';
+            const permitted = o.phone_numbers_permitted ? '<span class="badge badge-safe">Numbers permitted</span>' : '<span class="badge badge-scam">Listing NOT permitted / unverified</span>';
+            return '<div class="dist-card">' +
+                '<div class="spread" style="margin-bottom:0"><b>' + esc(o.name) + '</b><span class="badge ' + distRatingClass(o.rating) + '">' + esc(o.score) + ' / 100 &middot; ' + esc(o.rating) + '</span></div>' +
+                '<div class="row" style="gap:6px"><span class="badge badge-ch">' + esc(o.category) + '</span>' + permitted + '<span class="badge ' + distStatusClass(o.status) + '">' + esc(o.status) + '</span>' + (o.reachable === true ? '<span class="badge badge-safe">URL reachable</span>' : (o.reachable === false ? '<span class="badge badge-muted">URL not reachable/checked</span>' : '')) + '</div>' +
+                '<div class="dist-url"><a class="link" href="' + esc(distSafeUrl(o.url)) + '" target="_blank" rel="noopener noreferrer">' + esc(o.url) + '</a></div>' +
+                '<div class="muted">' + esc(o.description || 'No description.') + '</div>' +
+                aiWarn +
+                '<div class="muted"><b>Potential value:</b> ' + esc(o.intelligence_value || '-') + '</div>' +
+                '<div class="muted"><b>Audience:</b> ' + esc(o.geography) + ' &middot; ' + esc(o.audience_type || '-') + ' &middot; ' + esc(o.audience_relevance || '') + '</div>' +
+                '<div class="muted"><b>Publication requirements:</b> ' + esc(o.publication_requirements || '-') + '</div>' +
+                '<div class="muted"><b>Submission method:</b> ' + esc(o.submission_method || '-') + ' &middot; Registration: ' + (o.registration_required ? 'yes' : 'no') + '</div>' +
+                '<div class="muted"><b>Terms:</b> ' + esc(o.tos_considerations || '-') + '</div>' +
+                '<div class="muted"><b>Privacy:</b> ' + esc(o.privacy_considerations || '-') + '</div>' +
+                '<div class="muted"><b>Why:</b> ' + esc(o.why_recommended || '-') + '</div>' +
+                '<div class="muted"><b>Risks / disadvantages:</b> ' + esc(o.disadvantages || '-') + '</div>' +
+                '<div class="muted"><b>Recommended action:</b> ' + esc(o.recommended_action || '-') + '</div>' +
+                '<div class="muted"><b>Research source:</b><br>' + (sources || 'none') + '<br><span>' + esc(o.source_note || '') + ' &middot; verified: ' + esc(o.verified_at || 'not yet') + ' &middot; checked: ' + esc(fmtDate(o.checked_at)) + '</span></div>' +
+                '<div class="muted"><b>Score factors:</b> ' + (factorText || '-') + '</div>' +
+                '<div class="dist-actions">' +
+                '<button class="btn btn-sm" onclick="generateDistScripts(' + o.id + ')">Generate scripts</button>' +
+                '<button class="btn btn-sm btn-ghost" onclick="setDistOppStatus(' + o.id + ',\'saved\')">Save</button>' +
+                '<button class="btn btn-sm btn-ghost" onclick="setDistOppStatus(' + o.id + ',\'contacted\')">Contacted</button>' +
+                '<button class="btn btn-sm btn-ghost" onclick="setDistOppStatus(' + o.id + ',\'published\')">Mark published</button>' +
+                '<button class="btn btn-sm btn-ghost" onclick="setDistOppStatus(' + o.id + ',\'rejected\')">Reject</button>' +
+                '<button class="btn btn-sm btn-ghost" onclick="refreshDistOpportunity(' + o.id + ')">Refresh URL check</button>' +
+                '</div>' +
+                (o.status_note ? '<div class="muted">Status note: ' + esc(o.status_note) + '</div>' : '') +
+                '</div>';
+        }).join('');
+    } catch (err) {
+        box.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>';
+    }
+}
+
+async function setDistOppStatus(id, status) {
+    let note = null;
+    if (status === 'published') {
+        if (!confirm('Only mark this as published if YOU published it manually on a platform that allows it. PackieAI does not publish anything. Continue?')) return;
+        note = prompt('Where did you publish it? (optional note, e.g. platform URL)', '');
+        if (note === null) return;
+        const rec = DIST.opps.find(o => o.id === id);
+        if (rec && rec.phone_numbers_permitted !== true) {
+            showToast('Warning: this platform does not permit a honeypot number listing (or policy is unverified). Do not publish the number there.', 'error');
+            return;
+        }
+    } else if (status === 'rejected') {
+        note = prompt('Reason for rejecting this opportunity (optional):', '');
+        if (note === null) return;
+    }
+    try {
+        const payload = { status: status };
+        if (note !== null) payload.status_note = note;
+        await api('/api/distribution/opportunities/' + id, { method: 'PATCH', body: JSON.stringify(payload) });
+        showToast('Opportunity marked ' + status + '. Nothing was published automatically.');
+        await loadDistOpportunities(); await loadDistOverview();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function refreshDistOpportunity(id) {
+    try {
+        const o = await api('/api/distribution/opportunities/' + id + '/refresh', { method: 'POST' });
+        showToast('URL check updated: ' + (o.reachable ? 'reachable' : 'not reachable') + (o.reachability_note ? ' (' + o.reachability_note + ')' : ''));
+        await loadDistOpportunities();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function addDistOpportunity() {
+    const sourceUrls = document.getElementById('dist-add-source').value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+    const payload = {
+        name: document.getElementById('dist-add-name').value.trim(),
+        url: document.getElementById('dist-add-url').value.trim(),
+        category: document.getElementById('dist-add-category').value.trim() || 'Other',
+        geography: document.getElementById('dist-add-geography').value.trim() || 'Global',
+        source_urls: sourceUrls,
+        tos_considerations: document.getElementById('dist-add-tos').value.trim(),
+        source_note: document.getElementById('dist-add-note').value.trim(),
+        description: document.getElementById('dist-add-desc').value.trim(),
+        phone_numbers_permitted: document.getElementById('dist-add-phone').checked,
+        outreach_permitted: document.getElementById('dist-add-outreach').checked,
+        verification_status: document.getElementById('dist-add-verification').value,
+    };
+    try {
+        const o = await api('/api/distribution/opportunities', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Opportunity added: ' + o.name + ' (' + o.rating + ')');
+        ['dist-add-name', 'dist-add-url', 'dist-add-category', 'dist-add-geography', 'dist-add-source', 'dist-add-tos', 'dist-add-note', 'dist-add-desc'].forEach(id => { document.getElementById(id).value = ''; });
+        await loadDistOpportunities(); await loadDistOverview();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function generateDistScripts(id) {
+    const opp = DIST.opps.find(o => o.id === id);
+    const payload = {};
+    if (opp && opp.phone_numbers_permitted !== true) {
+        payload.formats = ['partnership_inquiry', 'collaboration_email'];
+        showToast('Policy does not allow a public number listing. Generating outreach scripts only.');
+    }
+    try {
+        const res = await api('/api/distribution/opportunities/' + id + '/scripts', { method: 'POST', body: JSON.stringify(payload) });
+        showToast(res.items.length + ' script(s) generated' + (res.warning ? '. ' + res.warning : ''));
+        await loadDistScripts();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadDistScripts() {
+    const box = document.getElementById('dist-scripts');
+    try {
+        const data = await api('/api/distribution/scripts?limit=200');
+        DIST.scripts = data.items || [];
+        if (!DIST.scripts.length) {
+            box.innerHTML = '<div class="empty-state">No scripts yet. Open an opportunity and click "Generate scripts".</div>';
+            return;
+        }
+        box.innerHTML = DIST.scripts.map(s => {
+            const editing = DIST.editScriptId === s.id;
+            const body = editing
+                ? '<textarea id="dist-edit-text-' + s.id + '" style="width:100%;min-height:150px;padding:10px;border-radius:10px;border:1px solid var(--border-strong);background:rgba(7,11,20,.6);color:var(--text);font-family:inherit">' + esc(s.content) + '</textarea>' +
+                  '<div class="dist-actions"><button class="btn btn-sm" onclick="saveDistScript(' + s.id + ')">Save edit</button><button class="btn btn-sm btn-ghost" onclick="cancelDistScriptEdit()">Cancel</button></div>'
+                : '<div class="dist-script">' + esc(s.content) + '</div>' +
+                  '<div class="dist-actions">' +
+                  '<button class="btn btn-sm" onclick="copyDistScript(' + s.id + ')">Copy</button>' +
+                  '<button class="btn btn-sm btn-ghost" onclick="editDistScript(' + s.id + ')">Edit</button>' +
+                  '<button class="btn btn-sm btn-ghost" onclick="regenerateDistScript(' + s.id + ')">Regenerate</button>' +
+                  '<button class="btn btn-sm btn-danger" onclick="deleteDistScript(' + s.id + ')">Delete</button>' +
+                  '</div>';
+            return '<div class="dist-card" style="margin-bottom:12px">' +
+                '<div class="spread" style="margin-bottom:0"><b>' + esc(s.format_label || s.format) + '</b>' +
+                '<span class="badge ' + (s.is_edited ? 'badge-ch' : 'badge-muted') + '">' + (s.is_edited ? 'edited by admin' : 'generated by ' + esc(s.generated_by || 'template')) + '</span></div>' +
+                '<div class="muted">Opportunity: ' + esc(s.opportunity_name || '-') + ' &middot; Number: ' + esc(s.honeypot_number) + ' &middot; Updated: ' + esc(fmtDate(s.updated_at)) + '</div>' +
+                body + '</div>';
+        }).join('');
+    } catch (err) { box.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>'; }
+}
+
+function copyDistScript(id) {
+    const s = DIST.scripts.find(x => x.id === id);
+    if (s) copyDistText(s.content, 'Script copied. Paste it only where the platform permits it.');
+}
+function editDistScript(id) { DIST.editScriptId = id; loadDistScripts(); }
+function cancelDistScriptEdit() { DIST.editScriptId = null; loadDistScripts(); }
+async function saveDistScript(id) {
+    const ta = document.getElementById('dist-edit-text-' + id);
+    if (!ta) return;
+    try {
+        await api('/api/distribution/scripts/' + id, { method: 'PATCH', body: JSON.stringify({ content: ta.value }) });
+        DIST.editScriptId = null;
+        showToast('Script saved');
+        await loadDistScripts();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+async function regenerateDistScript(id) {
+    if (!confirm('Regenerate this script? Your manual edits will be replaced.')) return;
+    try {
+        await api('/api/distribution/scripts/' + id + '/regenerate', { method: 'POST' });
+        DIST.editScriptId = null;
+        showToast('Script regenerated');
+        await loadDistScripts();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+async function deleteDistScript(id) {
+    if (!confirm('Delete this script?')) return;
+    try {
+        await api('/api/distribution/scripts/' + id, { method: 'DELETE' });
+        showToast('Script deleted'); await loadDistScripts();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadDistCampaigns() {
+    const tbody = document.getElementById('dist-campaigns-body');
+    try {
+        const data = await api('/api/distribution/campaigns');
+        DIST.campaigns = data.items || [];
+        const oppSel = document.getElementById('dist-camp-opp');
+        if (DIST.opps.length) {
+            const cur = oppSel.value;
+            oppSel.innerHTML = '<option value="">Optional: linked opportunity</option>' + DIST.opps.map(o => '<option value="' + o.id + '"' + (String(o.id) === cur ? ' selected' : '') + '>' + esc(o.name) + ' (' + esc(o.rating) + ')</option>').join('');
+        }
+        const attrSel = document.getElementById('dist-attr-campaign');
+        const curAttr = attrSel.value;
+        attrSel.innerHTML = '<option value="">Campaign (required)</option>' + DIST.campaigns.map(c => '<option value="' + c.id + '"' + (String(c.id) === curAttr ? ' selected' : '') + '>' + esc(c.campaign_uid) + ' - ' + esc(c.platform) + '</option>').join('');
+        if (!DIST.campaigns.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No placements recorded yet. Publish manually where allowed, then record it here.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = DIST.campaigns.map(c => {
+            const st = ['planned', 'active', 'paused', 'removed'].map(s => '<option value="' + s + '"' + (s === c.status ? ' selected' : '') + '>' + s + '</option>').join('');
+            const url = c.publication_url ? '<a class="link" href="' + esc(distSafeUrl(c.publication_url)) + '" target="_blank" rel="noopener noreferrer">' + esc(c.publication_url) + '</a>' : '<span class="muted">not set</span>';
+            return '<tr><td><code>' + esc(c.campaign_uid) + '</code><div class="muted"><a class="link" href="/d/' + encodeURIComponent(c.campaign_uid) + '" target="_blank" rel="noopener noreferrer">/d/' + esc(c.campaign_uid) + '</a></div></td>' +
+                '<td>' + esc(c.platform) + (c.opportunity_name ? '<div class="muted">' + esc(c.opportunity_name) + '</div>' : '') + (c.name && c.name !== c.platform ? '<div class="muted">' + esc(c.name) + '</div>' : '') + '</td>' +
+                '<td>' + url + '</td><td>' + esc(c.contact_number || 'NOT SET') + '</td><td>' + esc(fmtDate(c.published_at)) + '</td>' +
+                '<td><span class="badge ' + distStatusClass(c.status) + '">' + esc(c.status) + '</span><div class="row" style="margin-top:4px"><select onchange="updateDistCampaignStatus(' + c.id + ', this.value)">' + st + '</select></div></td>' +
+                '<td class="muted">' + esc(c.notes || '-') + '</td>' +
+                '<td><button class="btn btn-sm btn-ghost" onclick="copyDistLanding(\'' + esc(c.campaign_uid) + '\')">Copy landing URL</button> ' +
+                '<button class="btn btn-sm btn-danger" onclick="deleteDistCampaign(' + c.id + ')">Delete</button></td></tr>';
+        }).join('');
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function createDistCampaign() {
+    const payload = {
+        platform: document.getElementById('dist-camp-platform').value.trim(),
+        name: document.getElementById('dist-camp-name').value.trim(),
+        publication_url: document.getElementById('dist-camp-url').value.trim(),
+        contact_number: document.getElementById('dist-camp-number').value.trim(),
+        status: document.getElementById('dist-camp-status').value,
+        notes: document.getElementById('dist-camp-notes').value.trim(),
+    };
+    const oppId = document.getElementById('dist-camp-opp').value;
+    if (oppId) payload.opportunity_id = parseInt(oppId, 10);
+    const pub = document.getElementById('dist-camp-published').value;
+    if (pub) payload.published_at = new Date(pub).toISOString();
+    try {
+        const c = await api('/api/distribution/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Placement recorded: ' + c.campaign_uid + '. Nothing was published automatically.');
+        ['dist-camp-platform', 'dist-camp-name', 'dist-camp-url', 'dist-camp-published', 'dist-camp-notes'].forEach(id => { document.getElementById(id).value = ''; });
+        await loadDistCampaigns(); await loadDistAttributions(); await loadDistAnalytics();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+async function updateDistCampaignStatus(id, status) {
+    let notes;
+    if (status === 'removed') {
+        notes = prompt('Removal note (where did you remove it, or why is it outdated?)', 'Removed manually by admin');
+        if (notes === null) return;
+    }
+    try {
+        const payload = { status: status };
+        if (notes !== undefined) payload.notes = notes;
+        await api('/api/distribution/campaigns/' + id, { method: 'PATCH', body: JSON.stringify(payload) });
+        showToast('Campaign status updated to ' + status);
+        await loadDistCampaigns(); await loadDistAnalytics();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+async function deleteDistCampaign(id) {
+    if (!confirm('Delete this campaign record and its attribution links? Contact and case records are not deleted.')) return;
+    try {
+        await api('/api/distribution/campaigns/' + id, { method: 'DELETE' });
+        showToast('Campaign deleted'); await loadDistCampaigns(); await loadDistAttributions(); await loadDistAnalytics();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+function copyDistLanding(uid) { copyDistText(location.origin + '/d/' + uid, 'Landing page URL copied. It shows the research number and reference code with no hidden tracking.'); }
+
+async function loadDistAttributions() {
+    const tbody = document.getElementById('dist-attributions-body');
+    try {
+        const data = await api('/api/distribution/attributions?limit=200');
+        DIST.attributions = data.items || [];
+        if (!DIST.attributions.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No attributed contacts yet. Attribution happens when an inbound message or call matches a campaign number or reference code.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = DIST.attributions.map(a => {
+            const outcomes = ['unclassified', 'suspicious', 'confirmed_scam', 'false_positive'].map(o => '<option value="' + o + '"' + (o === a.outcome ? ' selected' : '') + '>' + o + '</option>').join('');
+            const contact = a.contact_id ? esc(a.contact_handle || ('Contact #' + a.contact_id)) + (a.contact_case_id ? '<div class="muted">Case #' + a.contact_case_id + '</div>' : '') : '<span class="muted">no contact</span>';
+            const conv = a.conversation_id ? 'Conversation #' + a.conversation_id : '';
+            const call = a.call_sid ? 'Call ' + esc(a.call_sid) : '';
+            return '<tr><td><code>' + esc(a.campaign_uid) + '</code><div class="muted">' + esc(a.platform || '') + '</div></td>' +
+                '<td>' + contact + '</td><td>' + esc((conv + ' ' + call).trim() || '-') + '</td>' +
+                '<td>' + esc(a.method) + '<div class="muted">' + esc(a.confidence) + '</div></td>' +
+                '<td><select onchange="updateDistAttributionOutcome(' + a.id + ', this.value)">' + outcomes + '</select></td>' +
+                '<td class="muted">' + esc(a.notes || '-') + '</td><td>' + esc(fmtDate(a.created_at)) + '</td></tr>';
+        }).join('');
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+async function updateDistAttributionOutcome(id, outcome) {
+    try {
+        await api('/api/distribution/attributions/' + id, { method: 'PATCH', body: JSON.stringify({ outcome: outcome }) });
+        showToast('Outcome updated'); await loadDistAttributions(); await loadDistAnalytics();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+async function manualDistAttribution() {
+    const payload = { campaign_id: parseInt(document.getElementById('dist-attr-campaign').value, 10) };
+    if (!payload.campaign_id) { showToast('Choose a campaign first', 'error'); return; }
+    const cid = document.getElementById('dist-attr-contact').value.trim();
+    const conv = document.getElementById('dist-attr-conv').value.trim();
+    const call = document.getElementById('dist-attr-call').value.trim();
+    if (cid) payload.contact_id = parseInt(cid, 10);
+    if (conv) payload.conversation_id = parseInt(conv, 10);
+    if (call) payload.call_sid = call;
+    const notes = document.getElementById('dist-attr-notes').value.trim();
+    if (notes) payload.notes = notes;
+    try {
+        const a = await api('/api/distribution/attributions', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Contact linked to campaign ' + a.campaign_uid + ' (manual link)');
+        ['dist-attr-contact', 'dist-attr-conv', 'dist-attr-call', 'dist-attr-notes'].forEach(id => { document.getElementById(id).value = ''; });
+        await loadDistAttributions(); await loadDistAnalytics();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadDistAnalytics() {
+    try {
+        const a = await api('/api/distribution/analytics');
+        const t = a.totals || {};
+        const stat = (v, l) => '<div class="stat"><div class="value">' + esc(v == null ? '-' : v) + '</div><div class="label">' + esc(l) + '</div></div>';
+        document.getElementById('dist-stats').innerHTML =
+            stat(t.total_campaigns, 'Total campaigns') + stat(t.active_placements, 'Active placements') +
+            stat(t.incoming_contacts, 'Incoming contacts') + stat(t.suspicious_contacts, 'Suspicious contacts') +
+            stat(t.confirmed_scam_indicators, 'Confirmed scam indicators') + stat(t.false_positive_contacts, 'False-positive contacts') +
+            stat(t.avg_time_to_first_contact_hours, 'Avg hours to first contact') + stat(t.intelligence_generated, 'Intelligence generated');
+        document.getElementById('dist-analytics-disclaimer').textContent = a.disclaimer || '';
+        const rows = a.campaigns || [];
+        document.getElementById('dist-analytics-body').innerHTML = rows.length ? rows.map(c => {
+            const cats = Object.keys(c.scam_categories || {}).map(k => esc(k) + ': ' + c.scam_categories[k]).join(', ') || '-';
+            return '<tr><td><code>' + esc(c.campaign_uid) + '</code></td><td>' + esc(c.platform) + '</td><td><span class="badge ' + distStatusClass(c.status) + '">' + esc(c.status) + '</span></td>' +
+                '<td>' + c.incoming_contacts + '</td><td>' + c.suspicious_contacts + '</td><td>' + c.confirmed_scam_indicators + '</td><td>' + c.false_positive_contacts + '</td>' +
+                '<td>' + (c.avg_time_to_first_contact_hours == null ? '-' : c.avg_time_to_first_contact_hours) + '</td>' +
+                '<td>' + c.intel_generated + '<div class="muted">' + c.intel_entities + ' intel, ' + c.evidence_items + ' evidence</div></td><td>' + cats + '</td></tr>';
+        }).join('') : '<tr><td colspan="10" class="empty-state">No campaigns recorded yet.</td></tr>';
+        const sources = a.by_source || [];
+        document.getElementById('dist-source-body').innerHTML = sources.length ? sources.map(s =>
+            '<tr><td>' + esc(s.source) + '</td><td>' + s.incoming_contacts + '</td><td>' + s.suspicious_contacts + '</td><td>' + s.confirmed_scam_indicators + '</td><td>' + s.false_positive_contacts + '</td></tr>'
+        ).join('') : '<tr><td colspan="5" class="empty-state">No attributed contacts yet.</td></tr>';
+        const cats = a.scam_category_distribution || {};
+        document.getElementById('dist-cat-body').innerHTML = Object.keys(cats).length
+            ? Object.keys(cats).map(k => distChip(k, cats[k])).join('')
+            : '<span class="chip">No classified contacts yet</span>';
+    } catch (err) {
+        document.getElementById('dist-stats').innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>';
+    }
 }
 
 document.getElementById('api-key').value = state.apiKey;

@@ -22,7 +22,7 @@ from ..config import settings
 
 logger = logging.getLogger("scambot.cf_access")
 
-PUBLIC_PREFIXES = ("/health", "/webhooks/", "/t/", "/telephony/")
+PUBLIC_PREFIXES = ("/health", "/webhooks/", "/t/", "/telephony/", "/d/")
 
 
 def gate_enabled() -> bool:

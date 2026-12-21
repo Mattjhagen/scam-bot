@@ -619,3 +619,96 @@ class SecurityEvent(Base):
     status_code = Column(Integer, nullable=True)
     actor = Column(String(120), nullable=True)
     detail = Column(String(500), nullable=True)
+
+
+# --- Honeypot Distribution Center (research placements, scripts, campaigns, attribution) ---
+
+class DistributionOpportunity(Base):
+    """A researched channel where a honeypot research number might be published."""
+    __tablename__ = "distribution_opportunities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), nullable=False)
+    url = Column(String(500), nullable=False, index=True)
+    category = Column(String(60), index=True, default="Other")
+    description = Column(Text, nullable=True)
+    geography = Column(String(120), nullable=True)
+    audience_type = Column(String(200), nullable=True)
+    publication_requirements = Column(Text, nullable=True)
+    phone_numbers_permitted = Column(Boolean, default=False)
+    outreach_permitted = Column(Boolean, default=False)
+    submission_method = Column(String(300), nullable=True)
+    registration_required = Column(Boolean, default=False)
+    audience_relevance = Column(Text, nullable=True)
+    intelligence_value = Column(Text, nullable=True)
+    tos_considerations = Column(Text, nullable=True)
+    privacy_considerations = Column(Text, nullable=True)
+    source_urls = Column(JSON, default=list)
+    source_note = Column(Text, nullable=True)
+    source = Column(String(40), default="catalog")  # catalog | manual | ai_suggestion
+    verification_status = Column(String(40), default="needs_review", index=True)  # verified | verified_policy | needs_review
+    verified_at = Column(String(40), nullable=True)
+    checked_at = Column(DateTime, nullable=True)
+    reachable = Column(Boolean, nullable=True)
+    reachability_note = Column(String(300), nullable=True)
+    score = Column(Float, default=0.0, index=True)
+    rating = Column(String(30), default="Not recommended", index=True)
+    score_factors = Column(JSON, default=dict)
+    why_recommended = Column(Text, nullable=True)
+    disadvantages = Column(Text, nullable=True)
+    recommended_action = Column(Text, nullable=True)
+    status = Column(String(30), default="discovered", index=True)  # discovered | saved | contacted | published | rejected
+    status_note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class DistributionScript(Base):
+    """Generated or edited publication copy for one opportunity and format."""
+    __tablename__ = "distribution_scripts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    opportunity_id = Column(Integer, ForeignKey("distribution_opportunities.id"), nullable=True, index=True)
+    campaign_id = Column(Integer, ForeignKey("distribution_campaigns.id"), nullable=True, index=True)
+    format = Column(String(40), nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    honeypot_number = Column(String(40), nullable=True)
+    generated_by = Column(String(20), default="template")  # ai | template
+    is_edited = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class DistributionCampaign(Base):
+    """A manual record of where the honeypot number was published (never auto-published)."""
+    __tablename__ = "distribution_campaigns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_uid = Column(String(40), unique=True, index=True, nullable=False)
+    opportunity_id = Column(Integer, ForeignKey("distribution_opportunities.id"), nullable=True, index=True)
+    name = Column(String(200), nullable=True)
+    platform = Column(String(200), nullable=False)
+    publication_url = Column(String(500), nullable=True)
+    contact_number = Column(String(40), nullable=True, index=True)
+    published_at = Column(DateTime, nullable=True)
+    status = Column(String(30), default="planned", index=True)  # planned | active | paused | removed
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class DistributionAttribution(Base):
+    """Reliable link between an incoming contact/conversation/call and a distribution campaign."""
+    __tablename__ = "distribution_attributions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(Integer, ForeignKey("distribution_campaigns.id"), nullable=False, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=True, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    call_sid = Column(String(120), nullable=True, index=True)
+    method = Column(String(40), default="manual")  # dedicated_number | reference_code | manual
+    confidence = Column(String(20), default="reliable")  # reliable | manual | weak (never used for IP)
+    outcome = Column(String(30), default="unclassified")  # unclassified | suspicious | confirmed_scam | false_positive
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
