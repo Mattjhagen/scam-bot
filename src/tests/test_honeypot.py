@@ -392,10 +392,17 @@ def test_random_persona_sticks_to_same_number_and_picks_its_photo(client, monkey
     # The tracked photo matches the conversation's persona
     page = client.get(f"/t/{token}")
     assert page.status_code == 200
-    photo = client.get(f"/t/{token}/photo.jpg")
+    photo = client.get(f"/t/{token}/photo.jpg?view=1")
     assert photo.status_code == 200
     with open("src/static/photos/eccentric_grandma.jpg", "rb") as f:
         assert photo.content == f.read()
+
+    # In "photo" preview mode the og:image is present and works for preview bots
+    monkeypatch.setattr(settings, "TRACKED_PREVIEW", "photo")
+    rich = client.get(f"/t/{token}")
+    assert 'property="og:image"' in rich.text
+    assert "photo could not be displayed" not in rich.text.lower()
+    assert client.get(f"/t/{token}/photo.jpg").status_code == 200
 
     # Checking the conversation detail still shows the stored persona
     detail = client.get(f"/api/conversations/{grandma_id}", headers=API_HEADERS).json()
@@ -456,10 +463,14 @@ def test_tracked_link_hits_geo_and_pools(client, monkeypatch):
     assert f"/t/{token}.png" in hit.text  # tracking pixel embedded
     assert f"/t/{token}/photo.jpg" in hit.text  # shows a photo of a person, not a card
 
-    photo = client.get(f"/t/{token}/photo.jpg")
+    # Tease mode: bare photo URL is a 404 (preview bots get no image), the page uses ?view=1
+    assert client.get(f"/t/{token}/photo.jpg").status_code == 404
+    assert "photo could not be displayed" in hit.text.lower()
+    assert 'property="og:image"' not in hit.text
+    photo = client.get(f"/t/{token}/photo.jpg?view=1")
     assert photo.status_code == 200
     assert photo.headers["content-type"] == "image/jpeg"
-    assert client.get("/t/does-not-exist/photo.jpg").status_code == 404
+    assert client.get("/t/does-not-exist/photo.jpg?view=1").status_code == 404
 
     # Link-preview bot fetches it -> flagged as bot, not used for location
     bot_hit = client.get(f"/t/{token}", headers={"user-agent": "facebookexternalhit/1.1"})

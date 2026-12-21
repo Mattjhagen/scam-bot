@@ -154,19 +154,34 @@ def _photo_filename(persona_key: str = "") -> str:
 
 def _photo_page_html(token: str, label: str, base_url: str = "") -> str:
     """Neutral 'shared photo' page. Logs the open and embeds a tracking pixel."""
-    label_safe = (label or "IMG_2041.jpg").replace("<", "").replace(">", "").replace('"', "")
+    name = (label or "IMG_2041.jpg").replace("<", "").replace(">", "").replace('"', "")
     base = (base_url or "").rstrip("/")
-    og_image = f"{base}/t/{token}/photo.jpg"
+    photo_url = f"{base}/t/{token}/photo.jpg?view=1"
+    tease = (getattr(settings, "TRACKED_PREVIEW", "tease") or "tease").lower() != "photo"
+    if tease:
+        # The preview bot gets no image and a title that looks like the photo did not load,
+        # so the target has to tap the link to see it. Opening the page shows the real photo.
+        preview_meta = (
+            f'<meta property="og:title" content="{name} (photo could not be displayed)">\n'
+            '<meta property="og:description" content="Tap to open this photo. It did not load in Messages.">\n'
+            '<meta property="og:type" content="website">'
+        )
+        doc_title = f"{name} (photo could not be displayed)"
+    else:
+        preview_meta = (
+            f'<meta property="og:title" content="{name}">\n'
+            '<meta property="og:type" content="website">\n'
+            f'<meta property="og:image" content="{photo_url}">\n'
+            '<meta property="og:image:width" content="900">\n'
+            '<meta property="og:image:height" content="669">'
+        )
+        doc_title = name
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{label_safe}</title>
-<meta property="og:title" content="{label_safe}">
-<meta property="og:type" content="website">
-<meta property="og:image" content="{og_image}">
-<meta property="og:image:width" content="900">
-<meta property="og:image:height" content="669">
+<title>{doc_title}</title>
+{preview_meta}
 <style>
  body {{ margin:0; background:#0b0f17; color:#e5e7eb; font-family:-apple-system,Segoe UI,Roboto,sans-serif; }}
  header {{ padding:12px 16px; background:#111827; border-bottom:1px solid #1f2937; font-size:13px; color:#9ca3af; }}
@@ -176,10 +191,10 @@ def _photo_page_html(token: str, label: str, base_url: str = "") -> str:
  .caption {{ margin-top:12px; color:#9ca3af; font-size:12px; text-align:center; }}
 </style></head>
 <body>
-<header>Shared photo &middot; {label_safe}</header>
+<header>Shared photo &middot; {name}</header>
 <main>
   <div class="photo">
-    <img src="{og_image}" width="900" height="669" alt="{label_safe}">
+    <img src="{photo_url}" width="900" height="669" alt="{name}">
   </div>
   <div class="caption">Sent from an iPhone</div>
 </main>
@@ -238,8 +253,16 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
 
 
 @router.get("/t/{token}/photo.jpg")
-async def tracked_photo(token: str):
-    """The photo shown on the tracked page (looks like a real shared iPhone photo)."""
+async def tracked_photo(token: str, view: Optional[str] = None):
+    """The photo shown on the tracked page (looks like a real shared iPhone photo).
+
+    Only served with ?view=1 (used by the page itself). Link-preview bots fetch the
+    bare URL, so in the default 'tease' mode the preview shows no image and the
+    target has to tap the link to see the photo.
+    """
+    tease = (getattr(settings, "TRACKED_PREVIEW", "tease") or "tease").lower() != "photo"
+    if tease and view != "1":
+        return Response(content="Not found", status_code=404, media_type="text/plain")
     db = SessionLocal()
     try:
         link = db.query(TrackedLink).filter_by(token=token).first()

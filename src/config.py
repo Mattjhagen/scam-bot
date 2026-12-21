@@ -107,6 +107,9 @@ class _Settings:
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
         # Photo shown on the tracked page (file in src/static/photos/)
         self.TRACKED_PHOTO = os.getenv("TRACKED_PHOTO", "elderly_cardholder.jpg")
+        # Link preview in iMessage/WhatsApp: "tease" = broken-looking preview that asks
+        # the target to tap to open the photo; "photo" = show the photo in the preview.
+        self.TRACKED_PREVIEW = os.getenv("TRACKED_PREVIEW", "tease").lower()
         self.GEOIP_ENABLED = os.getenv("GEOIP_ENABLED", "true").lower() == "true"
         self.EXPORT_DIR = os.getenv("EXPORT_DIR", str(_BASE_DIR / "data" / "exports"))
         self.ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", str(_BASE_DIR / "data" / "attachments"))
