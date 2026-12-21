@@ -168,6 +168,12 @@ Setup steps and API reference: [docs/SETTINGS.md](docs/SETTINGS.md).
 
 Details, provider verification result, env vars and API: [docs/SYNTHETIC_PERSONAS.md](docs/SYNTHETIC_PERSONAS.md).
 
+## Public site (`packieai.help`)
+
+The rebuilt static landing page is in [`site/`](site/README.md) (`index.html`, `style.css`, `script.js`, `assets/favicon.svg`, `CNAME`). It shows the current platform: voice and text honeypots, AI personas, classification and memory, evidence vault and cases, intel graph, human-reviewed reports, and the Honeypot Distribution Center.
+
+The live domain is hosted by GitHub Pages from `Mattjhagen/PackieAIStatic`. Copy the files from `site/` to the root of that repository to publish them. Preview locally with `python3 -m http.server 8080 --directory site`.
+
 ## Testing
 
 ```bash
