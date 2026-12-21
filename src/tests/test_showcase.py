@@ -300,11 +300,28 @@ def test_public_site_has_no_phone_number_or_tel_link():
     readme = (root / "README.md").read_text(encoding="utf-8")
     combined = (html + script).lower()
     assert "tel:" not in combined
+    assert "scam.packieai.help/dashboard" not in combined
+    assert "open dashboard" not in combined
     assert "4025324053" not in combined.replace(" ", "").replace("-", "")
     assert "(402)" not in html
     assert "19472254324" not in combined
     assert "402" not in readme or "4053" not in readme
+    # No phone-shaped text in any public site file.
+    for name in ("index.html", "style.css", "script.js", "README.md"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert not re.search(r"\+?\d?[\s.\-]?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b", text), name
     assert 'id="live-feed"' in html
     assert "api/public/showcase" in script
     assert "scrubPhones" in script
     assert "data-api-base" in html
+
+
+def test_public_docs_have_no_phone_numbers_or_demo_line():
+    repo = Path(__file__).resolve().parents[2]
+    dist = (repo / "docs" / "DISTRIBUTION.md").read_text(encoding="utf-8")
+    assert "HONEYPOT_CONTACT_NUMBER=+" not in dist
+    assert "+15550000000" not in dist
+    plan = (repo / "docs" / "BUSINESS_PLAN.md").read_text(encoding="utf-8").lower()
+    assert "demo line" not in plan
+    assert "demo number" not in plan
+    assert not re.search(r"\+?\d?[\s.\-]?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b", dist)
