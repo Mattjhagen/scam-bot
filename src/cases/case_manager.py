@@ -165,12 +165,24 @@ def get_case_detail(db: Session, case: Case) -> dict:
         "size_bytes": r.size_bytes, "generated_at": r.generated_at.isoformat() if r.generated_at else None,
         "submitted_to": r.submitted_to, "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
     } for r in db.query(CaseReport).filter_by(case_id=case.id).order_by(CaseReport.id.desc()).all()]
+    from ..core.models import Contact as _Contact, DistributionAttribution as _Attr, DistributionCampaign as _Camp
+    contact_ids = [c.id for c in db.query(_Contact).filter_by(case_id=case.id).all()]
+    distribution = []
+    if contact_ids:
+        for attr in db.query(_Attr).filter(_Attr.contact_id.in_(contact_ids)).order_by(_Attr.id.asc()).all():
+            camp = db.query(_Camp).filter_by(id=attr.campaign_id).first()
+            distribution.append({
+                "id": attr.id, "campaign_uid": camp.campaign_uid if camp else None,
+                "platform": camp.platform if camp else None, "method": attr.method,
+                "outcome": attr.outcome, "created_at": attr.created_at.isoformat() if attr.created_at else None,
+            })
     return {
         "conversations": conversations,
         "notes": notes,
         "evidence": evidence,
         "timeline": build_case_timeline(db, case.id),
         "reports": reports,
+        "distribution_attributions": distribution,
     }
 
 

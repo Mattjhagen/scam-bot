@@ -86,6 +86,12 @@ async def voice_webhook(request: Request):
         is_scam, confidence, scam_type, db_match = scam_database.detect_scam(db, from_number, "")
 
         record = scam_database.create_or_update_call_record(db, call_sid, from_number)
+        try:
+            from ..distribution.attribution import attribute_call
+            if attribute_call(db, call_sid, str(form.get("To", "") or "")):
+                db.commit()
+        except Exception as exc:
+            logger.warning("[DISTRIBUTION] Call attribution failed: %s", type(exc).__name__)
 
         if is_scam and db_match:
             record.scam_detected = True
