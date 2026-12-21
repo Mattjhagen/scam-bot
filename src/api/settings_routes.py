@@ -69,7 +69,7 @@ def update_ai_provider(config_id: int, payload: dict, db: Session = Depends(get_
                 raise ai_config.AIConfigError("Name is required")
             row.name = name[:120]
         if payload.get("base_url") is not None:
-            row.base_url = ai_config.validate_base_url(str(payload["base_url"]))
+            row.base_url = ai_config.validate_base_url(str(payload["base_url"]), row.provider)
         if payload.get("model") is not None:
             model = str(payload["model"]).strip()
             if not model:
@@ -132,7 +132,7 @@ def test_ai_provider(payload: dict = None, db: Session = Depends(get_db)):
         if not api_key:
             api_key = ai_config.decrypt_key(row.api_key_encrypted)
     try:
-        url = _pick_url(ai_config.validate_base_url(str(base_url or "")))
+        url = _pick_url(ai_config.validate_base_url(str(base_url or ""), provider))
     except ai_config.AIConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     key = ai_config.solve_api_key(provider, api_key)
@@ -141,23 +141,38 @@ def test_ai_provider(payload: dict = None, db: Session = Depends(get_db)):
             url,
             headers={"Authorization": f"Bearer {key}"} if key else {},
             timeout=min(10.0, settings.INTEL_FETCH_TIMEOUT + 2),
+            follow_redirects=False,  # no redirect SSRF: a provider must answer directly
         )
-        ok = response.status_code == 200
+        status_code = response.status_code
+        ok = status_code == 200
         models = []
         if ok:
-            try:
-                data = response.json()
-                items = data.get("data") if isinstance(data, dict) else data
-                if isinstance(items, list):
-                    models = [str(m.get("id")) for m in items if isinstance(m, dict) and m.get("id")][:80]
-            except Exception:
-                models = []
+            content = response.content or b""
+            if len(content) > settings.INTEL_FETCH_MAX_BYTES:
+                ok = False
+                result_error = "Server response is too large"
+            else:
+                result_error = None
+                try:
+                    data = response.json()
+                    items = data.get("data") if isinstance(data, dict) else data
+                    if isinstance(items, list):
+                        models = [str(m.get("id")) for m in items if isinstance(m, dict) and m.get("id")][:80]
+                except Exception:
+                    models = []
+        else:
+            result_error = None
         result = {
             "ok": ok,
-            "status_code": response.status_code,
+            "status_code": status_code,
             "url": url,
             "models": models,
-            "error": None if ok else f"Server answered HTTP {response.status_code}",
+            "error": None if ok else (
+                result_error or (
+                    "Server returned a redirect, which is not followed (SSRF guard)." if 300 <= status_code < 400
+                    else f"Server answered HTTP {status_code}"
+                )
+            ),
         }
     except Exception as exc:
         result = {"ok": False, "status_code": None, "url": url, "models": [], "error": "Could not reach the server: " + str(exc)[:160]}

@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import os
+import re
 import zipfile
 from datetime import datetime, timezone
 from typing import Optional
@@ -37,6 +38,8 @@ from ..messaging import intel as intel_mod
 from ..messaging.agent import photon_client
 from ..messaging.personas import seed_personas
 from .routes import API_KEY_HEADER, _require_api_key
+from ..core import file_safety
+from ..core.security import log_event
 
 logger = logging.getLogger("scambot.admin")
 
@@ -617,36 +620,68 @@ async def export_bundle(conversation_id: int, db: Session = Depends(get_db),
     )
 
 
+ATTACHMENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
+
 @router.get("/api/attachments/{attachment_id}")
 async def download_attachment(attachment_id: str, db: Session = Depends(get_db),
                               api_key: Optional[str] = Depends(API_KEY_HEADER)):
-    """Download an inbound voice note / attachment (e.g. scammer audio) from Photon and cache it."""
+    """Download an inbound voice note / attachment (e.g. scammer audio) from Photon and cache it.
+
+    Attachment IDs are validated (no path traversal). Files are stored outside the web root,
+    served as attachments with a server-chosen media type and never executed or rendered.
+    """
     _require_api_key(api_key)
+    if not ATTACHMENT_ID_RE.match(attachment_id or ""):
+        log_event("blocked_attachment", "warning", detail="invalid attachment id", actor="api")
+        raise HTTPException(status_code=400, detail="Invalid attachment id")
     if not photon_client.configured:
         raise HTTPException(status_code=503, detail="Photon is not configured")
-    os.makedirs(settings.ATTACHMENT_DIR, exist_ok=True)
-    cached_meta = os.path.join(settings.ATTACHMENT_DIR, f"{attachment_id}.meta")
-    if os.path.exists(cached_meta):
-        with open(cached_meta) as f:
-            meta = json.load(f)
-        path = meta["path"]
-        if os.path.exists(path):
-            return FileResponse(path, media_type=meta.get("content_type", "application/octet-stream"))
+    os.makedirs(settings.ATTACHMENT_DIR, mode=0o700, exist_ok=True)
+    base_dir = os.path.realpath(settings.ATTACHMENT_DIR)
+
+    def _inside(path: str) -> bool:
+        real = os.path.realpath(path)
+        return os.path.commonpath([base_dir, real]) == base_dir
+
+    cached_meta = os.path.join(base_dir, f"{attachment_id}.meta")
+    if os.path.exists(cached_meta) and _inside(cached_meta):
+        try:
+            with open(cached_meta) as f:
+                meta = json.load(f)
+            path = meta.get("path", "")
+            if path and _inside(path) and os.path.isfile(path):
+                ext = file_safety.safe_extension(path) or ".bin"
+                media = file_safety.safe_content_type_for_path(path)
+                return FileResponse(
+                    path, media_type=media, filename=f"attachment{ext}",
+                    headers={"Content-Disposition": f'attachment; filename="attachment{ext}"'},
+                )
+        except Exception:
+            pass
     try:
         data, content_type = await photon_client.download_attachment(attachment_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Could not download attachment: {exc}")
-    ext = {
-        "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/mpeg": ".mp3", "audio/wav": ".wav",
-        "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "video/mp4": ".mp4",
-        "application/pdf": ".pdf",
-    }.get((content_type or "").split(";")[0].strip().lower(), ".bin")
-    path = os.path.join(settings.ATTACHMENT_DIR, f"{attachment_id}{ext}")
-    with open(path, "wb") as f:
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        log_event("blocked_attachment", "warning", detail="attachment too large", actor="api")
+        raise HTTPException(status_code=413, detail="Attachment too large")
+    ext, media = file_safety.safe_extension_for_content_type(content_type, data)
+    path = os.path.join(base_dir, f"{attachment_id}{ext}")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
         f.write(data)
     with open(cached_meta, "w") as f:
-        json.dump({"path": path, "content_type": content_type}, f)
-    return FileResponse(path, media_type=content_type or "application/octet-stream")
+        json.dump({"path": path, "content_type": media}, f)
+    try:
+        os.chmod(cached_meta, 0o600)
+    except OSError:
+        pass
+    return FileResponse(
+        path, media_type=media, filename=f"attachment{ext}",
+        headers={"Content-Disposition": f'attachment; filename="attachment{ext}"'},
+    )
 
 
 @router.get("/api/export/scammers.csv")

@@ -1,6 +1,7 @@
 """Public routes for Photon webhooks and tracked evidence links."""
 
 import base64
+import html
 import ipaddress
 import json
 import logging
@@ -17,6 +18,7 @@ from ..core.database import SessionLocal
 from ..core.models import Conversation, TrackedHit, TrackedLink, WebhookEvent
 from ..messaging.agent import process_webhook_event_async
 from ..messaging.photon import verify_photon_webhook
+from ..core.security import get_client_ip, log_event
 
 logger = logging.getLogger("scambot.tracking")
 
@@ -48,14 +50,8 @@ def is_bot_agent(user_agent: str) -> bool:
 
 
 def _client_ip(request: Request) -> Optional[str]:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return (
-        request.headers.get("cf-connecting-ip")
-        or request.headers.get("x-real-ip")
-        or (request.client.host if request.client else None)
-    )
+    """Use the proxy-validated peer IP. Never trust raw X-Forwarded-For from clients."""
+    return get_client_ip(request) if request is not None else None
 
 
 def _is_public_ip(ip: Optional[str]) -> bool:
@@ -177,7 +173,7 @@ def _photo_filename(persona_key: str = "") -> str:
 
 def _photo_page_html(token: str, label: str, base_url: str = "") -> str:
     """Neutral 'shared photo' page. Logs the open and embeds a tracking pixel."""
-    name = (label or "IMG_2041.jpg").replace("<", "").replace(">", "").replace('"', "")
+    name = html.escape(str(label or "IMG_2041.jpg")[:120], quote=True)
     base = (base_url or "").rstrip("/")
     photo_url = f"{base}/t/{token}/photo.jpg?view=1"
     tease = (getattr(settings, "TRACKED_PREVIEW", "tease") or "tease").lower() != "photo"
@@ -225,6 +221,16 @@ def _photo_page_html(token: str, label: str, base_url: str = "") -> str:
 </body></html>"""
 
 
+def _json_depth(value, depth: int = 0) -> int:
+    if depth > 13:
+        return depth
+    if isinstance(value, dict):
+        return max([depth] + [_json_depth(v, depth + 1) for v in value.values()][:200])
+    if isinstance(value, list):
+        return max([depth] + [_json_depth(v, depth + 1) for v in value[:200]])
+    return depth
+
+
 @router.post("/webhooks/photon")
 async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
     raw_body = await request.body()
@@ -232,19 +238,25 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
     if secret:
         if not verify_photon_webhook(raw_body, request.headers, secret):
             logger.warning("[WEBHOOK] Photon signature verification failed")
+            log_event("invalid_webhook_signature", "warning", request, detail="Photon webhook signature rejected")
             return JSONResponse({"ok": False, "error": "invalid signature"}, status_code=400)
     else:
+        if settings.ENV == "production" and not settings.ALLOW_UNSIGNED_WEBHOOKS:
+            logger.error("[WEBHOOK] PHOTON_WEBHOOK_SECRET is not set; rejecting unsigned webhook in production")
+            log_event("invalid_webhook_signature", "high", request, detail="unsigned webhook rejected: secret not configured")
+            return JSONResponse({"ok": False, "error": "webhook secret not configured"}, status_code=403)
         logger.warning("[WEBHOOK] PHOTON_WEBHOOK_SECRET is not set; accepting unsigned webhook (development only)")
 
     try:
         event = json.loads(raw_body.decode("utf-8") or "{}")
     except (ValueError, UnicodeDecodeError):
         return JSONResponse({"ok": False, "error": "invalid json"}, status_code=400)
-    if not isinstance(event, dict):
+    if not isinstance(event, dict) or _json_depth(event) > 12:
+        log_event("malformed_payload", "warning", request, detail="webhook JSON rejected (type or depth)")
         return JSONResponse({"ok": False, "error": "invalid event"}, status_code=400)
 
-    event_id = request.headers.get("webhook-id") or event.get("id") or ""
-    event_type = event.get("type") or ""
+    event_id = str(request.headers.get("webhook-id") or event.get("id") or "")[:200]
+    event_type = str(event.get("type") or "")[:100]
     if not event_id:
         return JSONResponse({"ok": False, "error": "missing event id"}, status_code=400)
 

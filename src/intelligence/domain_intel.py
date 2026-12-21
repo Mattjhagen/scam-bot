@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..core.models import DomainIntel, IntelligenceLookup, IntelEntity
 from ..integrations import urlhaus, urlscan, virustotal
+from ..core.security import log_event
 
 logger = logging.getLogger("scambot.intelligence.domain")
 
@@ -49,26 +50,50 @@ def parse_url(url: str) -> dict:
     }
 
 
+BLOCKED_HOSTNAMES = {
+    "metadata", "metadata.google.internal", "metadata.goog", "instance-data", "instance-data.ec2.internal",
+    "localhost", "localhost.localdomain", "ip6-localhost", "host.docker.internal", "gateway.docker.internal",
+}
+
+
 def _is_public_ip(ip: str) -> bool:
-    addr = ipaddress.ip_address(ip)
-    return not (
+    try:
+        addr = ipaddress.ip_address(str(ip).split("%")[0])
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    # is_global excludes private, loopback, link-local, CGNAT 100.64/10, reserved, unspecified, multicast.
+    return bool(addr.is_global) and not (
         addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
         or addr.is_reserved or addr.is_unspecified
     )
 
 
 def assert_public_url(url: str) -> str:
-    """SSRF guard: only http(s) and only public IP addresses."""
+    """SSRF guard: only http(s), public hostnames and public IP addresses on every resolved record."""
+    if len(url or "") > 2048:
+        raise UnsafeURLError("URL is too long")
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise UnsafeURLError("Only http and https URLs are allowed")
-    host = (parsed.hostname or "").lower()
-    if not host or host in ("localhost",) or host.endswith(".local") or host.endswith(".internal"):
-        raise UnsafeURLError("Local hostnames are not allowed")
+    if parsed.username or parsed.password:
+        raise UnsafeURLError("URLs with embedded credentials are not allowed")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host or host in BLOCKED_HOSTNAMES or host.endswith((".local", ".internal", ".localhost", ".home.arpa")):
+        raise UnsafeURLError("Local or metadata hostnames are not allowed")
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise UnsafeURLError("Invalid port") from exc
+    if port < 1 or port > 65535:
+        raise UnsafeURLError("Invalid port")
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
         raise UnsafeURLError("Host does not resolve") from exc
+    if not infos:
+        raise UnsafeURLError("Host does not resolve")
     for info in infos:
         ip = info[4][0]
         if not _is_public_ip(ip):
@@ -106,6 +131,7 @@ def safe_inspect_url(db: Session, url: str, fetch: bool = True) -> dict:
         host = assert_public_url(info["normalized_url"])
     except UnsafeURLError as exc:
         result["note"] = f"Blocked by SSRF guard: {exc}"
+        log_event("ssrf_blocked", "warning", detail=f"reason={exc}", actor="url_inspect")
         return result
     if not settings.INTEL_SAFE_FETCH:
         result["note"] = "Network inspection disabled (INTEL_SAFE_FETCH=false)"
@@ -143,6 +169,7 @@ def safe_inspect_url(db: Session, url: str, fetch: bool = True) -> dict:
         result["note"] = f"Blocked by SSRF guard: {exc}"
         result["fetched"] = False
         result["http_status"] = None
+        log_event("ssrf_blocked", "warning", detail=f"reason={exc}", actor="url_inspect")
     except Exception as exc:
         logger.info("Safe URL inspection failed for %s: %s", info["host"], exc)
         result["note"] = "Inspection failed (timeout or network error)"

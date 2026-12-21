@@ -467,6 +467,8 @@ def test_random_persona_sticks_to_same_number_and_picks_its_photo(client, monkey
 
 def test_tracked_link_hits_geo_and_pools(client, monkeypatch):
     monkeypatch.setattr(settings, "PHOTON_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    # Client IP headers are only trusted when the operator enables the proxy setting.
+    monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
     fake = _make_fake_photon()
     reply_mock = AsyncMock(return_value="Sure, here is what you asked for.")
     with patch("src.messaging.agent.photon_client", fake), \

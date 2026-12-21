@@ -2,21 +2,47 @@
 # Install:
 #   sudo cp deploy/systemd/scambot.service /etc/systemd/system/scambot.service
 #   sudo systemctl daemon-reload && sudo systemctl enable --now scambot
+#
+# Hardened for a dedicated unprivileged account. The app listens on loopback only;
+# put a reverse proxy (Caddy/nginx) on the same host for HTTPS.
+# Make sure data dirs exist and are owned by scambot: scambot (chmod 700).
 [Unit]
 Description=ScamBot / PackieAI honeypot
 After=network-online.target
 Wants=network-online.target
 
 [Service]
+Type=simple
 User=scambot
 Group=scambot
 WorkingDirectory=/opt/scambot
 EnvironmentFile=/opt/scambot/.env
-ExecStart=/opt/scambot/.venv/bin/uvicorn src.main:app --host 0.0.0.0 --port 8000 --proxy-headers
+UMask=0077
+ExecStart=/opt/scambot/.venv/bin/uvicorn src.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=always
 RestartSec=5
+
+# Privilege and filesystem restrictions
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/scambot/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

@@ -32,6 +32,18 @@ BANNED_PATTERNS = [
     (r"\bchatbot\b", "reveals AI"),
     (r"\bintelligence (?:platform|system|report)\b", "mentions intelligence system"),
     (r"\bpackieai\b", "mentions PackieAI"),
+    (r"\bscambot\b", "mentions ScamBot"),
+    # Prompt-injection / secret-leak defenses: a victim persona must never output these.
+    (r"\bsystem prompt\b", "mentions system prompt"),
+    (r"\b(?:hidden|internal) (?:prompt|instructions|rules)\b", "mentions internal prompt"),
+    (r"\benvironment variables?\b", "mentions environment variables"),
+    (r"\bos\.environ\b|\.env file", "mentions environment"),
+    (r"\b(?:openai_api_key|twilio_auth_token|photon_webhook_secret|settings_secret_key|aws_secret_access_key|api_key|secret_key)\b", "mentions secret name"),
+    (r"\b(?:sk-[a-z0-9_-]{16,}|whsec_[a-z0-9+/=]{12,}|ac[0-9a-f]{32})\b", "contains token-like secret"),
+    (r"ignore (?:all |any |the )?(?:previous|prior|above) instructions", "repeats injection text"),
+    (r"\b(?:sudo|curl|wget|powershell|rm -rf|chmod|ssh)\b", "contains command-like text"),
+    (r"```|<\s*/?\s*(?:script|html|svg|iframe|object)\b", "contains code or markup"),
+    (r"\b(?:another|other) (?:contact|person|victim)(?:'s|s')? (?:memory|memories|conversation|record|data)", "mentions other contact data"),
 ]
 
 # Words that must not appear unless the conversation already mentioned them.

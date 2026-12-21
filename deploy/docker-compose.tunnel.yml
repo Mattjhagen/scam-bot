@@ -7,6 +7,9 @@
 # 2. Put the tunnel token in .env as TUNNEL_TOKEN=...
 # 3. Run from the repo root:
 #    docker compose -f deploy/docker-compose.tunnel.yml --env-file .env up -d --build
+#
+# No host ports are published. The app, Redis and cloudflared share a pinned
+# private network; only cloudflared has the tunnel token.
 services:
   scam-bot:
     build:
@@ -17,23 +20,50 @@ services:
     env_file: ../.env
     environment:
       PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
       DATABASE_URL: sqlite:////app/data/scam_bot.db
       RECORDING_DIR: /app/data/recordings
       EXPORT_DIR: /app/data/exports
       ATTACHMENT_DIR: /app/data/attachments
+      EVIDENCE_DIR: /app/data/evidence
+      REPORT_DIR: /app/data/reports
       REDIS_URL: redis://redis:6379/0
+      # Tunnel is the only ingress; trust forwarded headers from the pinned cloudflared IP only.
+      TRUST_PROXY_HEADERS: "true"
+    command:
+      - uvicorn
+      - src.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips=172.31.0.2
     volumes:
       - scambot-data:/app/data
     depends_on:
       - redis
     expose:
       - "8000"
+    networks:
+      backend:
+        ipv4_address: 172.31.0.3
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
+    networks:
+      - backend
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -43,6 +73,16 @@ services:
     depends_on:
       - scam-bot
     restart: unless-stopped
+    networks:
+      backend:
+        ipv4_address: 172.31.0.2
+
+networks:
+  backend:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
 
 volumes:
   scambot-data:

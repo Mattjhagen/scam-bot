@@ -233,9 +233,10 @@ def test_ai_provider_connection_test(client, monkeypatch):
     fake_resp.status_code = 200
     fake_resp.json.return_value = {"data": [{"id": "llama3.1"}, {"id": "qwen2.5"}]}
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, headers=None, timeout=None, **kwargs):
         assert url == "http://localhost:11434/v1/models"
         assert headers.get("Authorization") == "Bearer ollama"
+        assert kwargs.get("follow_redirects") is False  # SSRF: never follow redirects
         return fake_resp
 
     monkeypatch.setattr("src.api.settings_routes.httpx.get", fake_get)

@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import os
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
@@ -47,7 +48,8 @@ API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 def _validate_twilio_request(request: Request, form_data: dict) -> bool:
     if not settings.TWILIO_AUTH_TOKEN:
-        return True
+        # Dev/testing can run without Twilio. Production must reject unsigned webhooks.
+        return settings.ENV != "production"
     validator = RequestValidator(settings.TWILIO_AUTH_TOKEN)
     signature = request.headers.get("X-Twilio-Signature", "")
     if settings.PUBLIC_HOST:
@@ -60,8 +62,10 @@ def _validate_twilio_request(request: Request, form_data: dict) -> bool:
 
 def _require_api_key(api_key: Optional[str] = None):
     if not settings.API_KEY:
+        if settings.ENV == "production":
+            raise HTTPException(status_code=503, detail="API authentication is not configured")
         return
-    if not api_key or api_key != settings.API_KEY:
+    if not api_key or not secrets.compare_digest(str(api_key), str(settings.API_KEY)):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
 
@@ -513,8 +517,9 @@ async def health_check():
         db.execute(text("SELECT 1"))
         db_status = "ok"
     except Exception as e:
+        logger.error("[HEALTH] Database check failed: %s", type(e).__name__)
         return Response(
-            content=json.dumps({"status": "unhealthy", "database": "error", "error": str(e)}),
+            content=json.dumps({"status": "unhealthy", "database": "error"}),
             media_type="application/json",
             status_code=503,
         )

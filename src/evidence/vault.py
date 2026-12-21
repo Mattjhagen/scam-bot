@@ -22,6 +22,7 @@ from ..core.models import (
     EvidenceItem,
 )
 from .hashing import sha256_bytes, sha256_file
+from ..core.file_safety import safe_extension, sanitize_filename
 
 logger = logging.getLogger("scambot.evidence")
 
@@ -32,7 +33,7 @@ def _utcnow() -> datetime:
 
 def evidence_dir() -> str:
     path = settings.EVIDENCE_DIR or os.path.join(settings.BASE_DIR, "data", "evidence")
-    os.makedirs(path, exist_ok=True)
+    os.makedirs(path, mode=0o700, exist_ok=True)
     return path
 
 
@@ -41,15 +42,23 @@ def new_evidence_uid() -> str:
 
 
 def _store_file(data: bytes, ext: str) -> tuple[str, str]:
-    """Store original bytes once under their SHA-256. Returns (path, sha256)."""
+    """Store original bytes once under their SHA-256. Returns (path, sha256). Never in the web root."""
     digest = sha256_bytes(data)
     base = evidence_dir()
     sub = os.path.join(base, digest[:2])
-    os.makedirs(sub, exist_ok=True)
-    path = os.path.join(sub, digest + ext)
+    os.makedirs(sub, mode=0o700, exist_ok=True)
+    safe_ext = safe_extension("file" + (ext if str(ext).startswith(".") else "." + str(ext)))
+    if not safe_ext:
+        safe_ext = ".bin"
+    path = os.path.join(sub, digest + safe_ext)
     if not os.path.exists(path):
-        with open(path, "wb") as handle:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     return path, digest
 
 
@@ -98,6 +107,7 @@ def add_evidence(
         if not file_type:
             file_type = mimetypes.guess_type(file_name or "")[0] or "application/octet-stream"
     elif content_text is not None:
+        sanitize_filename(file_name or "evidence.txt")
         digest = sha256_bytes(content_text.encode("utf-8"))
         size = len(content_text.encode("utf-8"))
 

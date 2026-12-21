@@ -565,3 +565,57 @@ class AIConfig(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     last_test_ok = Column(Boolean, nullable=True)
     last_tested_at = Column(DateTime, nullable=True)
+
+
+# --- Synthetic test personas (development / QA only; never linked to real contacts or cases) ---
+
+class SyntheticPersona(Base):
+    """Fictional test identity. Separated from Contact, Conversation and Case records on purpose."""
+    __tablename__ = "synthetic_personas"
+
+    id = Column(Integer, primary_key=True, index=True)
+    persona_uid = Column(String(40), unique=True, index=True, nullable=False)
+    display_name = Column(String(200), nullable=False)
+    country = Column(String(80), nullable=True)
+    address_json = Column(JSON, default=dict)
+    background = Column(Text, nullable=True)
+    interests_json = Column(JSON, default=list)
+    conversation_style = Column(String(240), nullable=True)
+    config_json = Column(JSON, default=dict)
+    provider = Column(String(80), default="fakeaddressgenerator.com")
+    provider_status = Column(String(40), default="unknown")
+    provider_raw_json = Column(JSON, default=dict)
+    synthetic_label = Column(String(80), default="SYNTHETIC - NOT REAL DATA")
+    is_synthetic = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class SyntheticTestSession(Base):
+    """Test conversation thread used only for demo/QA persona checks."""
+    __tablename__ = "synthetic_test_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_uid = Column(String(40), unique=True, index=True, nullable=False)
+    persona_id = Column(Integer, ForeignKey("synthetic_personas.id"), nullable=False, index=True)
+    title = Column(String(200), nullable=True)
+    messages_json = Column(JSON, default=list)
+    synthetic_label = Column(String(80), default="SYNTHETIC TEST CONVERSATION")
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class SecurityEvent(Base):
+    """Security audit log: failed auth, blocked requests, rejected uploads, prompt-injection alerts."""
+    __tablename__ = "security_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    kind = Column(String(60), index=True, nullable=False)
+    severity = Column(String(20), default="info")
+    ip = Column(String(80), nullable=True)
+    method = Column(String(10), nullable=True)
+    path = Column(String(300), nullable=True)
+    status_code = Column(Integer, nullable=True)
+    actor = Column(String(120), nullable=True)
+    detail = Column(String(500), nullable=True)

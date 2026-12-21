@@ -254,6 +254,8 @@
         <button class="tab" onclick="showTab('vault', this)">Evidence Vault</button>
         <button class="tab" onclick="showTab('cases', this)">Cases</button>
         <button class="tab" onclick="showTab('contacts', this)">Contacts</button>
+        <button class="tab" onclick="showTab('synthetic', this)">Synthetic Personas</button>
+        <button class="tab" onclick="showTab('security', this)">Security</button>
         <button class="tab" onclick="showTab('reports', this)">Reports</button>
         <button class="tab" onclick="showTab('community', this)">Community</button>
         <button class="tab" onclick="showTab('export', this)">Export</button>
@@ -510,6 +512,43 @@
         <div class="card" id="contact-detail-card" style="display:none">
             <div class="spread"><h2 id="contact-detail-title">Contact</h2><button class="btn btn-sm btn-ghost" onclick="document.getElementById('contact-detail-card').style.display='none'">Close</button></div>
             <div id="contact-detail"></div>
+        </div>
+    </div>
+
+    <!-- Synthetic Personas (development / QA only) -->
+    <div id="synthetic" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Synthetic Test Personas</h2><button class="btn btn-sm btn-ghost" onclick="loadSynthetic()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Fictional identities for development, QA and demos only. Every record is labeled SYNTHETIC. These records live in separate tables and are never linked to real contacts, conversations, evidence or cases. Never use them for KYC, financial applications, account registration, identity verification or contacting real people.</p>
+            <div class="chips" id="synthetic-provider"><span class="chip">Checking provider...</span></div>
+            <div class="form-row" style="margin-top:10px">
+                <label>Generate a synthetic persona</label>
+                <div class="row">
+                    <input id="syn-country" placeholder="Country (for example United States)" value="United States">
+                    <input id="syn-seed" placeholder="Optional seed (integer, for repeatable tests)">
+                    <button class="btn btn-sm" onclick="generateSynthetic()">Generate test persona</button>
+                    <button class="btn btn-sm btn-ghost" onclick="generateSynthetic(true)">Generate without provider call</button>
+                </div>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Synthetic Records</h2>
+            <table><thead><tr><th>Persona</th><th>Display name</th><th>Synthetic address</th><th>Provider status</th><th>Test sessions</th><th>Created</th><th></th></tr></thead><tbody id="synthetic-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
+            <div id="synthetic-detail" style="margin-top:12px"></div>
+        </div>
+    </div>
+
+    <!-- Security status and audit events -->
+    <div id="security" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Security Status</h2><button class="btn btn-sm btn-ghost" onclick="loadSecurity()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Application-level status and recent security events. Server firewall, SSH and OS logs must be checked on the server (see docs/SECURITY.md). Events never store API keys, passwords or message bodies.</p>
+            <div class="chips" id="security-status"><span class="chip">Loading...</span></div>
+        </div>
+        <div class="card">
+            <h2>Recent Security Events</h2>
+            <div class="chips" id="security-counts" style="margin-bottom:10px"></div>
+            <table><thead><tr><th>Time</th><th>Kind</th><th>Severity</th><th>IP</th><th>Method / Path</th><th>Status</th><th>Detail</th></tr></thead><tbody id="security-events"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
         </div>
     </div>
 
@@ -816,6 +855,8 @@ function showTab(name, el) {
     if (name === 'vault') loadEvidence();
     if (name === 'cases') loadCases();
     if (name === 'contacts') loadContacts();
+    if (name === 'synthetic') loadSynthetic();
+    if (name === 'security') loadSecurity();
     if (name === 'reports') loadReports();
     if (name === 'community') loadCommunity();
     if (name === 'export') loadConversations(true);
@@ -1900,6 +1941,139 @@ async function deleteAi(id) {
     try {
         await api('/api/settings/ai/' + id, { method: 'DELETE' });
         showToast('AI provider deleted'); loadSettings();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Security status and audit events ---
+async function loadSecurity() {
+    try {
+        const o = await api('/api/security/overview');
+        const chip = (k, v) => '<span class="chip">' + esc(k) + ': <b>' + esc(v) + '</b></span>';
+        const disk = o.disk || {};
+        const backup = o.backup || {};
+        const c = o.events_24h || {};
+        document.getElementById('security-status').innerHTML =
+            chip('Environment', o.environment) + chip('Debug', o.debug ? 'ON (turn off in production)' : 'off') +
+            chip('API key', o.api_key_set ? 'set' : 'NOT SET') +
+            chip('Dashboard sign-in gate', o.cloudflare_access_gate ? 'Cloudflare Access ON' : 'OFF') +
+            chip('Webhook secret', o.webhook_secret_set ? 'set' : 'NOT SET') +
+            chip('Twilio signatures', o.twilio_signature_check ? 'checked' : 'off') +
+            chip('Rate limits', o.rate_limits && o.rate_limits.enabled ? 'on' : 'off') +
+            chip('Disk used', disk.used_percent != null ? disk.used_percent + '%' : 'unknown') +
+            chip('Backup', backup.status === 'ok' ? ('latest ' + backup.age_hours + 'h ago') : (backup.status || 'none found'));
+        document.getElementById('security-counts').innerHTML =
+            chip('Last 24h: failed auth', c.auth_failed || 0) + chip('Access denied', c.access_denied || 0) +
+            chip('Rate limited', c.rate_limited || 0) + chip('Blocked uploads', c.blocked_upload || 0) +
+            chip('Bad webhook signatures', c.invalid_webhook_signature || 0) +
+            chip('Prompt injection alerts', c.prompt_injection_suspected || 0) +
+            chip('SSRF blocked', c.ssrf_blocked || 0);
+    } catch (err) {
+        document.getElementById('security-status').innerHTML = '<span class="chip">' + esc(err.message) + '</span>';
+    }
+    try {
+        const data = await api('/api/security/events?limit=100');
+        const tbody = document.getElementById('security-events');
+        tbody.innerHTML = (data.items || []).length ? data.items.map(e =>
+            '<tr><td>' + esc(fmtDate(e.created_at)) + '</td><td>' + esc(e.kind) + '</td><td>' + esc(e.severity) + '</td>' +
+            '<td>' + esc(e.ip || '-') + '</td><td>' + esc((e.method || '') + ' ' + (e.path || '')) + '</td>' +
+            '<td>' + esc(e.status_code == null ? '-' : e.status_code) + '</td><td>' + esc(e.detail || '') + '</td></tr>'
+        ).join('') : '<tr><td colspan="7" class="empty-state">No security events recorded yet.</td></tr>';
+    } catch (err) {
+        document.getElementById('security-events').innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
+
+// --- Synthetic test personas (development / QA only) ---
+async function loadSynthetic() {
+    try {
+        const provider = await api('/api/synthetic/provider');
+        const v = provider.verification || {};
+        document.getElementById('synthetic-provider').innerHTML =
+            '<span class="chip">Provider: <b>' + esc(provider.provider) + '</b></span>' +
+            '<span class="chip">Status: <b>' + (provider.enabled ? 'enabled' : 'disabled') + '</b></span>' +
+            '<span class="chip">Endpoint: <b>' + esc(provider.method + ' ' + provider.endpoint) + '</b></span>' +
+            '<span class="chip">Auth: <b>' + esc(provider.auth) + '</b></span>' +
+            '<span class="chip">Response schema verified: <b>' + (provider.response_schema_verified ? 'yes' : 'no') + '</b></span>' +
+            '<div class="muted" style="margin-top:6px;width:100%">Last check (' + esc(v.checked_on || '') + '): ' + esc(v.live_result || '') + '. ' + esc((v.notes || []).join(' ')) + '</div>';
+    } catch (err) {
+        document.getElementById('synthetic-provider').innerHTML = '<span class="chip">' + esc(err.message) + '</span>';
+    }
+    const tbody = document.getElementById('synthetic-body');
+    try {
+        const data = await api('/api/synthetic/personas?limit=200');
+        window._synthetic = data.items || [];
+        tbody.innerHTML = window._synthetic.length ? window._synthetic.map(p => {
+            const a = p.address || {};
+            const addr = a.street ? [a.street, a.city, a.state, a.zip].filter(Boolean).join(', ') : 'no address (provider unavailable)';
+            return '<tr><td><code>' + esc(p.persona_uid) + '</code><div><span class="badge badge-ch">SYNTHETIC</span></div></td>' +
+                '<td>' + esc(p.display_name) + '</td><td>' + esc(addr) + '</td>' +
+                '<td>' + esc(p.provider_status || 'unknown') + '</td>' +
+                '<td>' + (p.sessions || []).length + '</td><td>' + esc(fmtDate(p.created_at)) + '</td>' +
+                '<td><button class="btn btn-sm btn-ghost" onclick="viewSynthetic(' + p.id + ')">View</button> ' +
+                '<button class="btn btn-sm btn-ghost" onclick="assignSynthetic(' + p.id + ')">Assign test conversation</button> ' +
+                '<button class="btn btn-sm btn-ghost" onclick="resetSynthetic(' + p.id + ')">Reset</button> ' +
+                '<button class="btn btn-sm btn-danger" onclick="deleteSynthetic(' + p.id + ')">Delete</button></td></tr>';
+        }).join('') : '<tr><td colspan="7" class="empty-state">No synthetic personas yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function generateSynthetic(skipProvider) {
+    const payload = { country: document.getElementById('syn-country').value.trim() || 'United States' };
+    const seed = document.getElementById('syn-seed').value.trim();
+    if (seed) payload.seed = seed;
+    if (skipProvider) payload.skip_provider = true;
+    try {
+        const p = await api('/api/synthetic/personas', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Synthetic persona created: ' + p.persona_uid + ' (' + (p.provider_status || 'unknown') + ')');
+        await loadSynthetic(); viewSynthetic(p.id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function viewSynthetic(id) {
+    try {
+        const p = await api('/api/synthetic/personas/' + id);
+        const raw = p.provider_raw ? JSON.stringify(p.provider_raw) : 'none (provider returned no data)';
+        document.getElementById('synthetic-detail').innerHTML = '<h3>' + esc(p.persona_uid) + ' - SYNTHETIC TEST PERSONA</h3>' +
+            '<div class="chips"><span class="chip">Display name: <b>' + esc(p.display_name) + '</b></span>' +
+            '<span class="chip">Country: <b>' + esc(p.country || '-') + '</b></span>' +
+            '<span class="chip">Provider: <b>' + esc(p.provider) + '</b></span>' +
+            '<span class="chip">Provider status: <b>' + esc(p.provider_status) + '</b></span>' +
+            '<span class="chip">Created: <b>' + esc(fmtDate(p.created_at)) + '</b></span>' +
+            '<span class="chip">Label: <b>' + esc(p.label) + '</b></span></div>' +
+            '<p style="margin:8px 0"><b>Background:</b> ' + esc(p.background) + '</p>' +
+            '<p style="margin:8px 0"><b>Interests:</b> ' + esc((p.interests || []).join(', ')) + '</p>' +
+            '<p style="margin:8px 0"><b>Conversation style:</b> ' + esc(p.conversation_style) + '</p>' +
+            '<p style="margin:8px 0"><b>Synthetic address:</b> ' + esc(p.address ? JSON.stringify(p.address) : 'none (not returned by provider, nothing invented)') + '</p>' +
+            '<p class="muted">Synthetic test data only. Not a verified residential address. Never use for KYC, financial applications, account registration or identity verification.</p>' +
+            '<h3>Provider raw response</h3><div class="form-row"><textarea readonly>' + esc(raw) + '</textarea></div>' +
+            '<h3>Assigned test conversations</h3>' + ((p.sessions || []).length ? '<table><thead><tr><th>Session</th><th>Title</th><th>Label</th><th>Created</th></tr></thead><tbody>' +
+                p.sessions.map(s => '<tr><td><code>' + esc(s.session_uid) + '</code></td><td>' + esc(s.title || '') + '</td><td>' + esc(s.label) + '</td><td>' + esc(fmtDate(s.created_at)) + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">Not assigned to a test conversation yet.</div>');
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function assignSynthetic(id) {
+    const title = prompt('Test conversation title (demo / QA only):', 'QA memory test');
+    if (title === null) return;
+    try {
+        const s = await api('/api/synthetic/personas/' + id + '/assign', { method: 'POST', body: JSON.stringify({ title }) });
+        showToast('Assigned to synthetic test conversation ' + s.session_uid);
+        await loadSynthetic(); viewSynthetic(id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function resetSynthetic(id) {
+    if (!confirm('Reset this synthetic persona? Fictional details are regenerated and its test conversation messages are cleared. Real contacts and cases are not touched.')) return;
+    try {
+        await api('/api/synthetic/personas/' + id + '/reset', { method: 'POST', body: JSON.stringify({}) });
+        showToast('Synthetic persona reset'); await loadSynthetic(); viewSynthetic(id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function deleteSynthetic(id) {
+    if (!confirm('Delete this synthetic persona and its test sessions? Real contacts and cases are not touched.')) return;
+    try {
+        await api('/api/synthetic/personas/' + id, { method: 'DELETE' });
+        showToast('Synthetic persona deleted'); document.getElementById('synthetic-detail').innerHTML = ''; loadSynthetic();
     } catch (err) { showToast(err.message, 'error'); }
 }
 

@@ -141,8 +141,31 @@ class _Settings:
         # When empty, a key is derived from API_KEY.
         self.SETTINGS_SECRET_KEY = os.getenv("SETTINGS_SECRET_KEY", "")
 
+        # Synthetic persona data provider (FakeAddressGenerator.com) - optional
+        self.FAKEADDRESSGENERATOR_ENABLED = os.getenv("FAKEADDRESSGENERATOR_ENABLED", "true").lower() == "true"
+        self.FAKEADDRESSGENERATOR_BASE_URL = os.getenv("FAKEADDRESSGENERATOR_BASE_URL", "https://www.fakeaddressgenerator.com").strip().rstrip("/")
+        self.FAKEADDRESSGENERATOR_TIMEOUT = float(os.getenv("FAKEADDRESSGENERATOR_TIMEOUT", "10"))
+        self.FAKEADDRESSGENERATOR_CACHE_TTL = int(os.getenv("FAKEADDRESSGENERATOR_CACHE_TTL", "600"))
+
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))
+
+        # --- Security hardening ---
+        self.MAX_REQUEST_BYTES = int(os.getenv("MAX_REQUEST_BYTES", "1000000"))
+        self.MAX_UPLOAD_REQUEST_BYTES = int(os.getenv("MAX_UPLOAD_REQUEST_BYTES", "12000000"))
+        self.RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "true").lower() == "true"
+        self.RATE_LIMIT_PUBLIC_PER_MINUTE = int(os.getenv("RATE_LIMIT_PUBLIC_PER_MINUTE", "600"))
+        self.RATE_LIMIT_API_PER_MINUTE = int(os.getenv("RATE_LIMIT_API_PER_MINUTE", "1200"))
+        self.RATE_LIMIT_WEBHOOK_PER_MINUTE = int(os.getenv("RATE_LIMIT_WEBHOOK_PER_MINUTE", "120"))
+        self.RATE_LIMIT_TELEPHONY_PER_MINUTE = int(os.getenv("RATE_LIMIT_TELEPHONY_PER_MINUTE", "240"))
+        self.RATE_LIMIT_UPLOAD_PER_MINUTE = int(os.getenv("RATE_LIMIT_UPLOAD_PER_MINUTE", "20"))
+        self.SECURITY_EVENT_RETENTION_DAYS = int(os.getenv("SECURITY_EVENT_RETENTION_DAYS", "90"))
+        self.BACKUP_DIR = os.getenv("BACKUP_DIR", str(_BASE_DIR / "backups"))
+        self.BACKUP_RETENTION_DAYS = int(os.getenv("BACKUP_RETENTION_DAYS", "30"))
+        # In production, unsigned Photon webhooks are rejected unless this is set true.
+        self.ALLOW_UNSIGNED_WEBHOOKS = os.getenv("ALLOW_UNSIGNED_WEBHOOKS", "false").lower() == "true"
+        # Set true only when the app is reached through a trusted reverse proxy that sets client IP headers.
+        self.TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "false").lower() == "true"
 
         # Environment
         self.ENV = os.getenv("ENV", "development")
@@ -161,6 +184,14 @@ def validate_startup():
         errors.append("OPENAI_API_KEY must be set in .env")
     if not settings.PUBLIC_HOST and settings.RECORD_CALLS:
         errors.append("PUBLIC_HOST must be set when RECORD_CALLS=true")
+    if not settings.API_KEY:
+        errors.append("API_KEY must be set in production (long random value) to protect admin API routes")
+    elif len(settings.API_KEY) < 24:
+        logger.warning("API_KEY is shorter than 24 characters — use a longer random value")
+    if not (settings.CF_ACCESS_TEAM_DOMAIN and settings.CF_ACCESS_AUD):
+        logger.warning("Cloudflare Access gate is not configured — dashboard sign-in gate is OFF (API routes still need API_KEY)")
+    if not settings.PHOTON_WEBHOOK_SECRET:
+        logger.warning("PHOTON_WEBHOOK_SECRET is not set — unsigned Photon webhooks will be rejected in production")
     if not settings.OWNER_PHONE:
         logger.warning("OWNER_PHONE is not set — call notifications will be skipped")
     try:

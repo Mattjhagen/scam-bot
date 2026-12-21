@@ -23,6 +23,7 @@ from ..core.models import (
 )
 from ..nlp.generate_reply import generate_reply_with_prompt
 from ..memory import contact_memory, response_validator, retrieval
+from ..core.security import log_event, mark_untrusted, scan_prompt_injection
 from . import intel
 from .fake_identity import format_identity_prompt, get_or_create_identity
 from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
@@ -139,7 +140,7 @@ def _conversation_history(db: Session, conversation: Conversation, exclude_messa
         if not msg.text:
             continue
         if msg.direction == "inbound":
-            history.append({"role": "user", "content": f"Scammer: {msg.text}"})
+            history.append({"role": "user", "content": mark_untrusted(f"Scammer: {msg.text}")})
         else:
             history.append({"role": "assistant", "content": msg.text})
     return history[-14:]
@@ -225,7 +226,7 @@ def _contact_history(db: Session, contact, conversation: Conversation, exclude_m
         if not msg.text:
             continue
         if msg.direction == "inbound":
-            history.append({"role": "user", "content": f"Scammer: {msg.text}"})
+            history.append({"role": "user", "content": mark_untrusted(f"Scammer: {msg.text}")})
         else:
             history.append({"role": "assistant", "content": msg.text})
     return history[-14:]
@@ -421,6 +422,18 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     conversation.message_count = (conversation.message_count or 0) + 1
     conversation.last_message_at = now
     db.flush()
+
+    # Prompt-injection attempt in untrusted inbound text: record a label-only audit event.
+    injection_labels = scan_prompt_injection(inbound_text)
+    if injection_labels:
+        try:
+            log_event(
+                "prompt_injection_suspected", "warning",
+                detail="matched: " + ", ".join(injection_labels[:4]) + f" conversation={conversation.id}",
+                actor=platform, db=db,
+            )
+        except Exception:
+            pass
 
     # Evidence extraction
     if content_type in ("text", "group"):

@@ -141,6 +141,24 @@ Details and API: [docs/MEMORY.md](docs/MEMORY.md). New env vars are in `.env.exa
 
 Setup steps and API reference: [docs/SETTINGS.md](docs/SETTINGS.md).
 
+## Security hardening
+
+- **Audit report and runbook**: [docs/SECURITY.md](docs/SECURITY.md) lists findings, what was fixed in code, and the exact server checks (firewall, SSH, backups, restore test) you must run on the live host.
+- **Read-only server audit**: `sudo DOMAIN=your.domain bash deploy/audit-server.sh` (never prints secret values).
+- **Encrypted backups**: `BACKUP_PASSPHRASE='...' bash deploy/backup.sh` and test with `deploy/restore.sh` into a scratch directory first.
+- **App guards**: security headers/CSP, request-size limits, rate limiting, constant-time API key check, signed webhook enforcement in production, upload signature allowlist, SSRF guards, prompt-injection rules and output checks, security event log + **Security** dashboard tab.
+- **Deploy configs**: hardened Caddyfile (headers, body cap), Docker Compose (private network, read-only app container, dropped capabilities, proxy IP pinning) and systemd unit (unprivileged user, filesystem/privilege restrictions).
+- **Never trust the default `.env.example` values in production**: set a long random `API_KEY`, `PHOTON_WEBHOOK_SECRET`, Cloudflare Access (`CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`) and `ENV=production`.
+
+## Synthetic test personas
+
+- **Optional provider**: FakeAddressGenerator.com adapter (`GET /api/testing/address`). Docs publish the request only; no response schema or auth is documented. A live check on 2026-12-21 got a Cloudflare 403 challenge, so the adapter reports that honestly and never invents a result.
+- **Synthetic Persona Manager**: separate tables (`synthetic_personas`, `synthetic_test_sessions`) that are never linked to real contacts, conversations, evidence or cases. Every record is labeled `SYNTHETIC - NOT REAL DATA`.
+- **Dashboard**: new Synthetic Personas tab to generate, view, assign to test conversations, reset and delete test personas, and inspect provider status.
+- **Never use** synthetic data for KYC, financial applications, account registration, identity verification or contacting real people.
+
+Details, provider verification result, env vars and API: [docs/SYNTHETIC_PERSONAS.md](docs/SYNTHETIC_PERSONAS.md).
+
 ## Testing
 
 ```bash
