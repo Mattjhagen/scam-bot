@@ -22,6 +22,7 @@ from ..core.models import (
     WebhookEvent,
 )
 from ..nlp.generate_reply import generate_reply_with_prompt
+from ..memory import contact_memory, response_validator, retrieval
 from . import intel
 from .fake_identity import format_identity_prompt, get_or_create_identity
 from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
@@ -206,25 +207,96 @@ async def _send_reply(conversation: Conversation, reply: str, inbound_external_i
         return None
 
 
+def _contact_history(db: Session, contact, conversation: Conversation, exclude_message_id: Optional[int] = None) -> list:
+    """Recent messages for this contact only (across all of their conversations)."""
+    conv_ids = [c.id for c in contact_memory.contact_conversations(db, contact)]
+    if conversation.id not in conv_ids:
+        conv_ids.append(conversation.id)
+    messages = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.conversation_id.in_(conv_ids))
+        .order_by(ConversationMessage.id.asc())
+        .all()
+    )
+    history = []
+    for msg in messages:
+        if exclude_message_id is not None and msg.id == exclude_message_id:
+            continue
+        if not msg.text:
+            continue
+        if msg.direction == "inbound":
+            history.append({"role": "user", "content": f"Scammer: {msg.text}"})
+        else:
+            history.append({"role": "assistant", "content": msg.text})
+    return history[-14:]
+
+
+def _is_recent(created_at: Optional[datetime], now: datetime, window_seconds: int) -> bool:
+    if created_at is None:
+        return False
+    a = created_at.replace(tzinfo=None) if created_at.tzinfo else created_at
+    b = now.replace(tzinfo=None) if now.tzinfo else now
+    return (b - a).total_seconds() <= window_seconds
+
+
 async def _generate_persona_reply(
-    db: Session, conversation: Conversation, persona: Persona, inbound_text: str, inbound_message_id: int
+    db: Session, conversation: Conversation, persona: Persona, inbound_text: str, inbound_message_id: int,
+    contact=None, memory_context: Optional[dict] = None, correction: str = "",
 ) -> str:
-    history = _conversation_history(db, conversation, exclude_message_id=inbound_message_id)
+    if contact is not None:
+        history = _contact_history(db, contact, conversation, exclude_message_id=inbound_message_id)
+    else:
+        history = _conversation_history(db, conversation, exclude_message_id=inbound_message_id)
     identity = get_or_create_identity(db, conversation)
-    system_prompt = build_system_prompt(persona, format_identity_prompt(identity))
+    memory_block = retrieval.build_memory_prompt(memory_context) if memory_context else ""
+    system_prompt = build_system_prompt(persona, format_identity_prompt(identity), memory_block)
+    if correction:
+        system_prompt += correction
+    ai_cfg = None
     try:
-        reply = await generate_reply_with_prompt(inbound_text, system_prompt, history)
+        from ..core.ai_config import resolve_ai_config
+        ai_cfg = resolve_ai_config(db)
+    except Exception:
+        ai_cfg = None
+    try:
+        reply = await generate_reply_with_prompt(inbound_text, system_prompt, history, ai_config=ai_cfg)
     except Exception as exc:
         logger.error("[HONEYPOT] LLM reply failed: %s", exc)
         reply = ""
     reply = (reply or "").strip()
     if not reply:
-        reply = persona.greeting or FALLBACK_REPLIES[conversation.message_count % len(FALLBACK_REPLIES)]
+        reply = response_validator.safe_fallback(memory_context, inbound_text, persona.greeting or "")
     # Keep messages short and free of markdown bullets
     reply = re.sub(r"^\s*[-*•]\s+", "", reply)
     if len(reply) > 900:
         reply = reply[:897].rstrip() + "..."
     return reply
+
+
+async def _generate_validated_reply(
+    db: Session, conversation: Conversation, persona: Persona, inbound_text: str, inbound_message_id: int,
+    contact, memory_context: Optional[dict],
+) -> str:
+    """Generate a reply, check it against memory/safety rules, retry once, then use a safe fallback."""
+    tries = max(1, int(getattr(settings, "REPLY_MAX_TRIES", 2)))
+    reasons: list[str] = []
+    reply = ""
+    for attempt in range(tries):
+        correction = retrieval.build_retry_instruction(reasons) if reasons else ""
+        reply = await _generate_persona_reply(
+            db, conversation, persona, inbound_text, inbound_message_id,
+            contact=contact, memory_context=memory_context, correction=correction,
+        )
+        ok, reasons = response_validator.validate_reply(
+            reply, memory_context, inbound_text, persona.greeting or "",
+        )
+        if ok:
+            if attempt:
+                logger.info("[HONEYPOT] Reply passed validation on attempt %s", attempt + 1)
+            return reply
+        logger.warning("[HONEYPOT] Reply rejected (attempt %s): %s", attempt + 1, reasons)
+    fallback = response_validator.safe_fallback(memory_context, inbound_text, persona.greeting or "")
+    return re.sub(r"^\s*[-*•]\s+", "", fallback)
 
 
 async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
@@ -305,8 +377,35 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     elif conversation.mode == "trusted":
         conversation.mode = "honeypot"
 
+    # Same text delivered twice in a short window (provider retry) must not reply twice.
+    if not is_new and inbound_text and content_type == "text" and settings.HONEYPOT_DUPLICATE_WINDOW_SECONDS > 0:
+        previous_same = (
+            db.query(ConversationMessage)
+            .filter_by(conversation_id=conversation.id, direction="inbound", text=inbound_text)
+            .order_by(ConversationMessage.id.desc())
+            .first()
+        )
+        if previous_same and _is_recent(previous_same.created_at, now, settings.HONEYPOT_DUPLICATE_WINDOW_SECONDS):
+            replied = (
+                db.query(ConversationMessage)
+                .filter(ConversationMessage.conversation_id == conversation.id,
+                        ConversationMessage.direction == "outbound",
+                        ConversationMessage.id > previous_same.id)
+                .first()
+            )
+            if replied:
+                logger.info("[HONEYPOT] Skipping duplicate delivery for %s", peer_handle)
+                return conversation.id
+
     if is_new:
         intel.register_contact(db, conversation)
+
+    # Persistent, contact-scoped memory identity (one record per contact).
+    contact = None
+    try:
+        contact = contact_memory.get_or_create_contact(db, platform, peer_handle, conversation)
+    except Exception as exc:
+        logger.warning("[MEMORY] Could not load contact memory: %s", exc)
 
     inbound_message = ConversationMessage(
         conversation_id=conversation.id,
@@ -347,6 +446,13 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     except Exception as exc:
         logger.warning("[EVIDENCE] Could not preserve inbound message: %s", exc)
 
+    # Contact memory: remember what the contact said, update classification (fail-soft)
+    if contact is not None:
+        try:
+            contact_memory.ingest_inbound(db, contact, conversation, inbound_message, inbound_text)
+        except Exception as exc:
+            logger.warning("[MEMORY] Could not store inbound memory: %s", exc)
+
     # Scam scoring (known number + text heuristics)
     score, category = intel.combined_scam_score(db, peer_handle, inbound_text)
     if score > (conversation.scam_score or 0):
@@ -362,6 +468,15 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
         intel.register_contact(db, conversation, is_scam=True, scam_type=conversation.scam_type)
 
     # --- Reply ---
+    memory_context = None
+    if contact is not None:
+        try:
+            memory_context = retrieval.retrieve_context(
+                db, contact, conversation, inbound_text, exclude_message_id=inbound_message.id,
+            )
+        except Exception as exc:
+            logger.warning("[MEMORY] Could not retrieve context: %s", exc)
+            memory_context = None
     if conversation.mode == "trusted":
         reply_text = TRUSTED_REPLY
     else:
@@ -373,7 +488,9 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             reply_text = FALLBACK_REPLIES[0]
         else:
             conversation.persona_key = persona.key
-            reply_text = await _generate_persona_reply(db, conversation, persona, inbound_text, inbound_message.id)
+            reply_text = await _generate_validated_reply(
+                db, conversation, persona, inbound_text, inbound_message.id, contact, memory_context,
+            )
             if tracker_due(db, conversation, inbound_text):
                 photo_label = f"IMG_{2100 + (conversation.id * 37 + (conversation.message_count or 0)) % 800}.jpg"
                 link = create_tracked_link(db, conversation, label=photo_label)
@@ -406,6 +523,11 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             record_message_evidence(db, conversation, outbound)
         except Exception as exc:
             logger.warning("[EVIDENCE] Could not preserve outbound message: %s", exc)
+        if contact is not None:
+            try:
+                contact_memory.ingest_outbound(db, contact, conversation, outbound, reply_text)
+            except Exception as exc:
+                logger.warning("[MEMORY] Could not store outbound memory: %s", exc)
 
     db.commit()
     logger.info(

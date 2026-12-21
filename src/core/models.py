@@ -485,3 +485,83 @@ class CaseReport(Base):
     generated_at = Column(DateTime, default=_utcnow)
     submitted_to = Column(Text, nullable=True)
     submitted_at = Column(DateTime, nullable=True)
+
+
+# --- Persistent contact memory + scam classification (conversational intelligence) ---
+
+class Contact(Base):
+    """One persistent investigation identity per contact (phone/handle + platform)."""
+    __tablename__ = "contacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    contact_uid = Column(String(40), unique=True, index=True, nullable=False)
+    phone_number = Column(String(200), nullable=True)
+    normalized_phone = Column(String(200), nullable=False, index=True)
+    platform = Column(String(30), default="imessage", index=True)
+    display_name = Column(String(200), nullable=True)
+    first_seen_at = Column(DateTime, default=_utcnow)
+    last_seen_at = Column(DateTime, default=_utcnow)
+    case_id = Column(Integer, ForeignKey("cases.id"), nullable=True, index=True)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class ContactMemory(Base):
+    """Persistent memory for exactly one contact. Never shared between contacts."""
+    __tablename__ = "contact_memories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), unique=True, nullable=False, index=True)
+    short_term_context = Column(MutableDict.as_mutable(JSON), default=dict)
+    long_term_summary = Column(Text, nullable=True)
+    established_facts = Column(JSON, default=list)
+    unresolved_topics = Column(JSON, default=list)
+    summary_message_count = Column(Integer, default=0)
+    last_updated = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class MemoryFact(Base):
+    """One remembered fact, statement (contact or PackieAI), claim or summary note."""
+    __tablename__ = "memory_facts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=False, index=True)
+    fact = Column(Text, nullable=False)
+    fact_type = Column(String(40), default="contact_statement", index=True)  # contact_statement|packieai_statement|verified_fact|unverified_claim|shared_indicator|ai_summary
+    source_message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True)
+    source_type = Column(String(40), default="inbound_message")
+    confidence = Column(Float, default=0.6)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ScamClassification(Base):
+    """One classification snapshot for a contact. Older rows stay for history."""
+    __tablename__ = "scam_classifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=False, index=True)
+    category = Column(String(60), nullable=False, index=True)
+    confidence = Column(Float, default=0.0)
+    supporting_message_ids = Column(JSON, default=list)
+    is_primary = Column(Boolean, default=False)
+    is_current = Column(Boolean, default=True, index=True)
+    label = Column(String(40), default="unclassified")
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class AIConfig(Base):
+    """AI provider endpoint + encrypted API key, editable from Settings (OpenAI-compatible format)."""
+    __tablename__ = "ai_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(120), nullable=False)
+    provider = Column(String(40), default="custom")  # groq|openai|openrouter|together|ollama|custom
+    base_url = Column(String(500), nullable=False)
+    model = Column(String(200), nullable=False)
+    api_key_encrypted = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=False, index=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    last_test_ok = Column(Boolean, nullable=True)
+    last_tested_at = Column(DateTime, nullable=True)

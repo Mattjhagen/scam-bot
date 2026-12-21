@@ -123,6 +123,24 @@ New API routes live in `src/api/platform_routes.py` and use the existing `X-API-
 
 Full details, API reference and limitations: [docs/PLATFORM.md](docs/PLATFORM.md).
 
+## Conversational intelligence & persistent memory
+
+- **Victim-only persona**: PackieAI always answers as a potential victim, never as investigator or scammer.
+- **Scam classification**: multi-label engine (romance, financial, money transfer, impersonation, phishing, employment, marketplace, extortion, charity/emergency, other) with confidence, supporting evidence and history.
+- **Per-contact memory**: every phone number/handle gets its own persistent contact record, memory, classification and investigation case. Memory never leaks between contacts.
+- **Context-aware replies**: the AI remembers what the contact said and what PackieAI itself said, handles returning contacts after weeks, and validates every draft reply before sending.
+- **Dashboard**: new Contacts tab with contact profile, memory, classification history, filtered message history and linked case.
+
+Details and API: [docs/MEMORY.md](docs/MEMORY.md). New env vars are in `.env.example` (`MEMORY_*`, `HONEYPOT_DUPLICATE_WINDOW_SECONDS`, `REPLY_MAX_TRIES`).
+
+## Dashboard access & AI settings
+
+- **Cloudflare email-code gate**: set `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` to require a Cloudflare Access one-time email code for the dashboard and API. Webhooks, tracked links and `/health` stay public.
+- **Persistent API key**: the dashboard keeps your `X-API-Key` in this browser between sessions. Update or clear it in the header or in **Settings**.
+- **AI Providers (Settings tab)**: add OpenAI-compatible servers (Groq, OpenAI, OpenRouter, Together, Ollama, custom), test the connection, edit, activate or delete. Keys are encrypted at rest and never shown again. The active provider overrides `.env` AI settings for replies.
+
+Setup steps and API reference: [docs/SETTINGS.md](docs/SETTINGS.md).
+
 ## Testing
 
 ```bash
