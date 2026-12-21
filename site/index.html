@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#070b14">
+  <title>PackieAI - AI Honeypot for Scam Calls and Messages</title>
+  <meta name="description" content="PackieAI answers suspicious calls and messages with controlled AI personas, wastes scammers' time, and turns every conversation into organized, reviewable scam evidence.">
+  <meta property="og:title" content="PackieAI - Waste scammers' time. Keep the evidence.">
+  <meta property="og:description" content="Controlled AI honeypots for voice and text, an evidence vault, case files, and a new Honeypot Distribution Center.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://packieai.help/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="impact-site-verification" content="469687da-9341-44dc-9605-53dc42a03aae">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <!-- Existing site integration, kept from the previous packieai.help page. -->
+  <script>
+    (function(i,m,p,a,c,t){c.ire_o=p;c[p]=c[p]||function(){(c[p].a=c[p].a||[]).push(arguments)};t=a.createElement(m);var
+z=a.getElementsByTagName(m)[0];t.async=1;t.src=i;z.parentNode.insertBefore(t,z)})('https://utt.impactcdn.com/P-A7439328-f606-4621-be8b-e17535288baf1.js','script','impactStat',document,window);impactStat('transformLinks');impactStat('trackImpression');
+  </script>
+</head>
+<body>
+  <!-- Inline icon sprite -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19 6v5.3c0 4.7-2.9 8.1-7 9.8-4.1-1.7-7-5.1-7-9.8V6z"/><path d="M9 12l2.1 2.1L15.2 10"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.6 3.5h2.6l1.5 4-2 1.4a13.4 13.4 0 0 0 6.4 6.4l1.4-2 4 1.5v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2Z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5.5h16v11H9l-4.5 3.5v-3.5H4z"/><path d="M8 9.5h8M8 12.5h5"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h3l2-6 3.5 12 2.5-8 1.5 2h6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M4 4h8l8 8-8 8-8-8z"/><circle cx="8.5" cy="8.5" r="1.3"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5V6M12 18v-2.5M8.5 12H6M18 12h-2.5"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="8" r="2.2"/><circle cx="9" cy="18" r="2.2"/><circle cx="18" cy="17" r="2.2"/><path d="M8 7l8 1M7 8l1.4 8M11 18l5-.6M16 9l1.4 6"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4M9 12h6M9 15.5h6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14.5v2.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M4 7l8 6 8-6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  </svg>
+
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="PackieAI home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64"><path d="M32 10.5 48 16.5v12.2c0 10.6-6.6 18.3-16 22.3-9.4-4-16-11.7-16-22.3V16.5L32 10.5Z" fill="#fff"/><path d="M21 32.5h5.2l2.6-6.4 4.2 12.6 3.1-6.2H43" fill="none" stroke="#0b1220" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="brand-text">Packie<span>AI</span></span>
+      </a>
+
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation menu">
+        <svg class="icon icon-open"><use href="#i-menu"/></svg>
+        <svg class="icon icon-close"><use href="#i-close"/></svg>
+      </button>
+
+      <nav class="nav-wrap" aria-label="Primary">
+        <ul class="nav-links" id="primary-nav">
+          <li><a href="#how-it-works">How it works</a></li>
+          <li><a href="#live-feed">Live feed</a></li>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#distribution">Distribution Center</a></li>
+          <li><a href="#evidence">Evidence</a></li>
+          <li><a href="#developers">Developers</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+        <div class="header-actions">
+          <a class="btn btn-sm btn-ghost" href="https://github.com/Mattjhagen/scam-bot" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a class="btn btn-sm btn-primary" href="mailto:info@pacmacmobile.com?subject=PackieAI%20early%20access">Get early access</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- HERO -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="container hero-grid">
+        <div class="hero-copy" data-reveal>
+          <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> AI honeypot for calls and messages</p>
+          <h1 id="hero-title">Waste scammers' time.<br><span class="grad-text">Keep the evidence.</span></h1>
+          <p class="hero-lead">PackieAI answers suspicious calls and texts with controlled AI personas. It keeps scammers engaged, pulls out the numbers, links and wallets they use, and turns the whole conversation into organized evidence you can review and report.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="mailto:info@pacmacmobile.com?subject=PackieAI%20early%20access">
+              <svg class="icon"><use href="#i-mail"/></svg>
+              Get early access
+            </a>
+            <a class="btn btn-secondary btn-lg" href="#live-feed">See live feed <svg class="icon"><use href="#i-arrow"/></svg></a>
+          </div>
+          <ul class="hero-points" aria-label="Key points">
+            <li><svg class="icon"><use href="#i-check"/></svg> Voice, iMessage, WhatsApp and SMS</li>
+            <li><svg class="icon"><use href="#i-check"/></svg> Reports prepared for human review</li>
+            <li><svg class="icon"><use href="#i-check"/></svg> Open source and self-hostable</li>
+          </ul>
+          <p class="hero-note">PackieAI is an anti-fraud research project, not an emergency service. Research phone numbers are never published on this site.</p>
+        </div>
+
+        <div class="hero-visual" data-reveal>
+          <div class="console-card" role="img" aria-label="Illustrative PackieAI console with a simulated scam message, a controlled persona reply, and extracted evidence indicators">
+            <div class="console-topbar">
+              <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="console-title">Honeypot console</span>
+              <span class="live-pill"><span class="pulse-dot small" aria-hidden="true"></span> Live view</span>
+            </div>
+            <div class="console-body">
+              <div class="persona-row">
+                <div class="persona-avatar" aria-hidden="true">GE</div>
+                <div>
+                  <strong>Grandma Ethel</strong>
+                  <span>Controlled persona &middot; one of many</span>
+                </div>
+                <span class="tag-pill tag-amber">Engaging</span>
+              </div>
+
+              <div class="bubble in">
+                <span class="bubble-who">Incoming sender &middot; simulated</span>
+                Your bank account is frozen. Act now and pay the fee with gift cards or we will close it.
+              </div>
+              <div class="bubble out">
+                <span class="bubble-who">PackieAI persona &middot; simulated</span>
+                Oh dear, which bank is this again? I have so many cards, dear. Can you explain it slowly?
+              </div>
+
+              <div class="extract-panel">
+                <div class="extract-title"><svg class="icon"><use href="#i-spark"/></svg> Extracted for review</div>
+                <div class="extract-chips">
+                  <span class="chip"><svg class="icon"><use href="#i-phone"/></svg> Phone number hidden</span>
+                  <span class="chip"><svg class="icon"><use href="#i-link"/></svg> example-payments.invalid</span>
+                  <span class="chip"><svg class="icon"><use href="#i-tag"/></svg> gift cards</span>
+                  <span class="chip"><svg class="icon"><use href="#i-clock"/></svg> linked evidence</span>
+                </div>
+              </div>
+
+              <div class="console-footer">
+                <span class="status-chip status-safe"><svg class="icon"><use href="#i-check"/></svg> Evidence saved</span>
+                <span class="status-chip status-info">Case linked</span>
+                <span class="status-chip status-info">Classification: suspicious</span>
+              </div>
+            </div>
+            <div class="console-caption">Illustrative interface. Simulated message and placeholder indicators.</div>
+          </div>
+
+          <div class="float-card float-a" aria-hidden="true">
+            <svg class="icon"><use href="#i-graph"/></svg>
+            <div><strong>Shared indicator pool</strong><span>Same link seen in 3 contacts</span></div>
+          </div>
+          <div class="float-card float-b" aria-hidden="true">
+            <svg class="icon"><use href="#i-vault"/></svg>
+            <div><strong>Evidence vault</strong><span>Hash, timeline, export</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="container trust-strip" data-reveal aria-label="Responsible design principles">
+        <div class="trust-item"><svg class="icon"><use href="#i-shield"/></svg><div><strong>Human in the loop</strong><span>You decide when and where to report.</span></div></div>
+        <div class="trust-item"><svg class="icon"><use href="#i-user"/></svg><div><strong>Isolated memory</strong><span>Each contact has its own context.</span></div></div>
+        <div class="trust-item"><svg class="icon"><use href="#i-lock"/></svg><div><strong>Private by design</strong><span>Admin-only records and hardened hosting.</span></div></div>
+        <div class="trust-item"><svg class="icon"><use href="#i-radar"/></svg><div><strong>Rules before volume</strong><span>No spam. No unverified placements.</span></div></div>
+      </div>
+    </section>
+
+    <!-- HOW IT WORKS -->
+    <section id="how-it-works" class="section" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-head" data-reveal>
+          <p class="eyebrow">How it works</p>
+          <h2 id="how-title">From a suspicious ring to a case file</h2>
+          <p class="section-lead">PackieAI sits between scammers and your real line. It answers with clearly controlled research personas and keeps every useful detail.</p>
+        </div>
+        <div class="steps-grid">
+          <article class="step-card" data-reveal>
+            <div class="step-number">01</div>
+            <div class="step-icon"><svg class="icon"><use href="#i-phone"/></svg></div>
+            <h3>Connect a line</h3>
+            <p>Forward suspicious calls to the PackieAI number, or list a dedicated research number on channels where it is allowed. Text channels run through Photon for iMessage, WhatsApp and SMS.</p>
+          </article>
+          <article class="step-card" data-reveal>
+            <div class="step-number">02</div>
+            <div class="step-icon"><svg class="icon"><use href="#i-chat"/></svg></div>
+            <h3>Persona engages</h3>
+            <p>An AI persona keeps the scammer talking by voice or text. You can switch personas at any time and tune them in the dashboard.</p>
+          </article>
+          <article class="step-card" data-reveal>
+            <div class="step-number">03</div>
+            <div class="step-icon"><svg class="icon"><use href="#i-spark"/></svg></div>
+            <h3>Indicators extracted</h3>
+            <p>Phone numbers, links, wallets, payment tags and bank details are pulled from every message. Classification and shared-indicator pools show links between contacts.</p>
+          </article>
+          <article class="step-card" data-reveal>
+            <div class="step-number">04</div>
+            <div class="step-icon"><svg class="icon"><use href="#i-doc"/></svg></div>
+            <h3>Review and export</h3>
+            <p>Each contact has an investigation case with a timeline, evidence vault items and reports. PackieAI prepares the report; a human decides whether and where to submit it.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE FEED -->
+    <section id="live-feed" class="section" aria-labelledby="live-title">
+      <div class="container">
+        <div class="section-head" data-reveal>
+          <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> Live from the honeypot</p>
+          <h2 id="live-title">Real conversations, shared with care</h2>
+          <p class="section-lead">A selection of honeypot conversations approved by an administrator. Every phone number is removed before anything appears here, so scammers cannot search for our research lines. Nothing is published without a human decision.</p>
+        </div>
+        <div class="live-feed-shell" data-reveal>
+          <div class="live-feed-bar">
+            <span class="live-feed-label"><span class="pulse-dot" aria-hidden="true"></span> Approved by a human</span>
+            <span class="live-feed-meta" id="showcase-updated">Phone numbers and private data removed</span>
+            <button class="copy-btn" id="showcase-refresh" type="button">Refresh</button>
+          </div>
+          <div id="showcase-feed" class="showcase-grid" data-api-base="https://scam.packieai.help" aria-live="polite">
+            <div class="showcase-empty">Loading approved conversations...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section id="features" class="section section-alt" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-head" data-reveal>
+          <p class="eyebrow">What is inside</p>
+          <h2 id="features-title">More than a funny voice on the phone</h2>
+          <p class="section-lead">The platform has grown into a full scam-intelligence workspace: interception, investigation, evidence and safe distribution in one place.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card feature-wide" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-wave"/></svg></div>
+            <h3>Voice and text honeypots</h3>
+            <p>Answer calls with Twilio voice, speech-to-text and natural text-to-speech. On text, Photon handles iMessage and WhatsApp, with SMS and webhooks on the same pipeline.</p>
+            <ul class="mini-list">
+              <li>Switchable providers: Edge TTS, ElevenLabs, Polly, gTTS, Kokoro or Piper</li>
+              <li>Hosted or local transcription with faster-whisper or OpenAI-compatible APIs</li>
+              <li>Transfer rules for forwarding to a second line or a human</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-user"/></svg></div>
+            <h3>Editable AI personas</h3>
+            <p>Create, edit and enable personas from the dashboard. A hidden evidence-collection mission is added to every persona prompt automatically.</p>
+          </article>
+
+          <article class="feature-card" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-tag"/></svg></div>
+            <h3>Classification and memory</h3>
+            <p>Each contact is classified from suspicious to strong indicators of fraud, sorted into scam categories, and given isolated persistent memory for better replies.</p>
+          </article>
+
+          <article class="feature-card" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-vault"/></svg></div>
+            <h3>Evidence vault and cases</h3>
+            <p>Messages, audio, notes and indicators become case evidence with hashes and a timeline. Export a single case or generate a PDF report for review.</p>
+          </article>
+
+          <article class="feature-card" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-graph"/></svg></div>
+            <h3>Intel and relationship graph</h3>
+            <p>Extracted phones, URLs, emails, wallets, bank details and tracked links build scammer pools and a graph of shared indicators across contacts.</p>
+          </article>
+
+          <article class="feature-card feature-accent" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-radar"/></svg></div>
+            <h3>Honeypot Distribution Center <span class="new-tag">NEW</span></h3>
+            <p>Find legitimate places to publish a dedicated research number, score each lead, generate safe copy, and see which campaign brings contacts in.</p>
+          </article>
+
+          <article class="feature-card" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-doc"/></svg></div>
+            <h3>Reports with human control</h3>
+            <p>Generate structured reports and export evidence packages. PackieAI never sends a report or claims a submission for you; you log every action yourself.</p>
+          </article>
+
+          <article class="feature-card" data-reveal>
+            <div class="feature-icon"><svg class="icon"><use href="#i-lock"/></svg></div>
+            <h3>Hardened by default</h3>
+            <p>API-key admin auth, optional Cloudflare Access gate, rate limits, request-size caps, SSRF guards, prompt-injection checks, encrypted backups and a read-only container.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- HONEYPOT DISTRIBUTION CENTER -->
+    <section id="distribution" class="section" aria-labelledby="distribution-title">
+      <div class="container">
+        <div class="spotlight" data-reveal>
+          <div class="spotlight-copy">
+            <p class="eyebrow"><svg class="icon"><use href="#i-spark"/></svg> New module</p>
+            <h2 id="distribution-title">Honeypot Distribution Center</h2>
+            <p class="section-lead">Organic discovery is slow. This module helps you build a steady inbound stream from legitimate research placements, without spam or rule breaking.</p>
+            <ul class="check-list">
+              <li><svg class="icon"><use href="#i-check"/></svg><span><strong>Verified leads with sources.</strong> Every platform lists its source link, policy note and check date. Unverified or prohibited platforms stay rated Not recommended.</span></li>
+              <li><svg class="icon"><use href="#i-check"/></svg><span><strong>Safety-capped scoring.</strong> Nine weighted factors score each lead from 0 to 100, but high potential volume can never lift a lead above 25 if the platform does not allow a research number.</span></li>
+              <li><svg class="icon"><use href="#i-check"/></svg><span><strong>Seven safe script formats.</strong> Short and detailed listings, community posts, partnership inquiries, directory text, contact-page copy and collaboration emails. All include your dedicated number and pass a safety check.</span></li>
+              <li><svg class="icon"><use href="#i-check"/></svg><span><strong>Manual publishing only.</strong> PackieAI never posts or submits the number. You publish where rules allow it and record the placement in the tracker.</span></li>
+              <li><svg class="icon"><use href="#i-check"/></svg><span><strong>Reliable attribution.</strong> Incoming contacts link to a campaign by dedicated number, reference code or a manual admin link. Never by IP address or a weak signal.</span></li>
+            </ul>
+            <div class="spotlight-actions">
+              <a class="btn btn-primary" href="https://github.com/Mattjhagen/scam-bot/blob/main/docs/DISTRIBUTION.md" target="_blank" rel="noopener noreferrer">Read the Distribution guide <svg class="icon"><use href="#i-arrow"/></svg></a>
+              <a class="btn btn-ghost" href="https://scam.packieai.help/dashboard/" target="_blank" rel="noopener noreferrer">Open dashboard</a>
+            </div>
+            <p class="spotlight-note">The catalog reports what was true on 2026-12-21: no external public directory was found that clearly allows publishing your own honeypot number. Owned pages and direct research outreach come first. Always re-check a platform's rules before publishing.</p>
+          </div>
+
+          <div class="spotlight-visual" aria-label="Illustrative distribution workflow">
+            <div class="mini-panel">
+              <div class="mini-head">
+                <span>Campaign tracker</span>
+                <span class="status-chip status-safe">Manual only</span>
+              </div>
+              <div class="campaign-item">
+                <div class="campaign-row"><strong>Own research page</strong><span class="score-pill">Excellent</span></div>
+                <div class="progress"><span style="width: 92%"></span></div>
+                <small>Owned property &middot; verified source</small>
+              </div>
+              <div class="campaign-item">
+                <div class="campaign-row"><strong>Research partnership</strong><span class="score-pill score-good">Outreach</span></div>
+                <div class="progress"><span style="width: 68%"></span></div>
+                <small>Email inquiry only &middot; no public listing</small>
+              </div>
+              <div class="campaign-item">
+                <div class="campaign-row"><strong>Review directories</strong><span class="score-pill score-bad">Not recommended</span></div>
+                <div class="progress progress-bad"><span style="width: 18%"></span></div>
+                <small>Rules require real caller reports only</small>
+              </div>
+            </div>
+
+            <div class="mini-panel mini-panel-offset">
+              <div class="mini-head">
+                <span>Attribution signals</span>
+                <span class="status-chip status-info">No IP tracking</span>
+              </div>
+              <ul class="signal-list">
+                <li><svg class="icon"><use href="#i-phone"/></svg> Dedicated campaign number</li>
+                <li><svg class="icon"><use href="#i-tag"/></svg> Reference code in the message</li>
+                <li><svg class="icon"><use href="#i-user"/></svg> Manual link by an administrator</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EVIDENCE PIPELINE -->
+    <section id="evidence" class="section section-alt" aria-labelledby="evidence-title">
+      <div class="container">
+        <div class="section-head" data-reveal>
+          <p class="eyebrow">Connected intelligence</p>
+          <h2 id="evidence-title">Every message feeds one case</h2>
+          <p class="section-lead">Contacts, conversations, classification, memory, indicators and evidence are linked together. Nothing is a dead-end chat log.</p>
+        </div>
+
+        <div class="pipeline" data-reveal>
+          <div class="pipe-step">
+            <span class="pipe-icon"><svg class="icon"><use href="#i-chat"/></svg></span>
+            <strong>Conversation</strong>
+            <span>Inbound and outbound messages and calls</span>
+          </div>
+          <div class="pipe-arrow" aria-hidden="true"><svg class="icon"><use href="#i-arrow"/></svg></div>
+          <div class="pipe-step">
+            <span class="pipe-icon"><svg class="icon"><use href="#i-user"/></svg></span>
+            <strong>Contact &amp; case</strong>
+            <span>One isolated record and investigation case</span>
+          </div>
+          <div class="pipe-arrow" aria-hidden="true"><svg class="icon"><use href="#i-arrow"/></svg></div>
+          <div class="pipe-step">
+            <span class="pipe-icon"><svg class="icon"><use href="#i-tag"/></svg></span>
+            <strong>Classify &amp; remember</strong>
+            <span>Scam category, label and contact-only memory</span>
+          </div>
+          <div class="pipe-arrow" aria-hidden="true"><svg class="icon"><use href="#i-arrow"/></svg></div>
+          <div class="pipe-step">
+            <span class="pipe-icon"><svg class="icon"><use href="#i-vault"/></svg></span>
+            <strong>Intel &amp; evidence</strong>
+            <span>Indicators, pools, timeline, hashed evidence</span>
+          </div>
+          <div class="pipe-arrow" aria-hidden="true"><svg class="icon"><use href="#i-arrow"/></svg></div>
+          <div class="pipe-step pipe-gate">
+            <span class="pipe-icon"><svg class="icon"><use href="#i-doc"/></svg></span>
+            <strong>Human review</strong>
+            <span>You choose whether and where to report</span>
+          </div>
+        </div>
+
+        <div class="evidence-grid">
+          <div class="info-card" data-reveal>
+            <h3><svg class="icon"><use href="#i-tag"/></svg> What gets extracted</h3>
+            <div class="tag-cloud">
+              <span>Phone numbers</span><span>URLs</span><span>Email addresses</span><span>BTC / ETH / TRON wallets</span><span>Cash App tags</span><span>Bank account and routing numbers</span><span>Payment methods</span><span>Gift card demands</span><span>Scam phrases</span>
+            </div>
+          </div>
+          <div class="info-card" data-reveal>
+            <h3><svg class="icon"><use href="#i-link"/></svg> Tracked evidence links</h3>
+            <p>When a scammer asks for a photo, card or statement, PackieAI can send a short tracked link. Opening it records request details such as IP address, browser, language and coarse area when geolocation is enabled. Link-preview bots are flagged and kept out of location data.</p>
+            <p class="small-note">Campaign attribution never uses IP addresses. Tracked-link data is separate evidence, not proof of who is behind a message.</p>
+          </div>
+          <div class="info-card" data-reveal>
+            <h3><svg class="icon"><use href="#i-graph"/></svg> Scammer pools and graph</h3>
+            <p>Contacts that share a link, wallet, callback number or opening script are grouped into pools. The relationship graph makes repeat campaigns visible across different numbers and channels.</p>
+          </div>
+          <div class="info-card" data-reveal>
+            <h3><svg class="icon"><use href="#i-doc"/></svg> Reports and exports</h3>
+            <p>Create a case report, export a full case archive, or download structured data. Reports are generated for you to check. PackieAI never auto-submits them and never marks a report as sent unless you log it yourself.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SAFETY -->
+    <section id="safety" class="section" aria-labelledby="safety-title">
+      <div class="container safety-grid">
+        <div class="safety-copy" data-reveal>
+          <p class="eyebrow">Safety and ethics</p>
+          <h2 id="safety-title">Built to fight fraud without becoming a nuisance</h2>
+          <p class="section-lead">A honeypot only works if it respects people, platforms and the law. PackieAI is designed around clear limits.</p>
+          <ul class="check-list">
+            <li><svg class="icon"><use href="#i-check"/></svg><span>Controlled research lines are clearly labeled as scam-research or fraud-reporting channels.</span></li>
+            <li><svg class="icon"><use href="#i-check"/></svg><span>Scripts never pretend to be a real vulnerable person and never ask for money, passwords, card numbers or other sensitive data.</span></li>
+            <li><svg class="icon"><use href="#i-check"/></svg><span>Platform rules and consent come first. If a site does not clearly allow a research number, it is rated Not recommended.</span></li>
+            <li><svg class="icon"><use href="#i-check"/></svg><span>Synthetic test personas live in separate tables, are labeled SYNTHETIC, and never link to real contacts, cases or evidence.</span></li>
+            <li><svg class="icon"><use href="#i-check"/></svg><span>Only use phone numbers, channels and data you own or have permission to use.</span></li>
+          </ul>
+        </div>
+        <aside class="never-card" data-reveal aria-labelledby="never-title">
+          <h3 id="never-title">What PackieAI will never do</h3>
+          <ul class="never-list">
+            <li><svg class="icon"><use href="#i-close"/></svg> Publish or submit your research number anywhere automatically</li>
+            <li><svg class="icon"><use href="#i-close"/></svg> Invent placement leads, sources or platform policies</li>
+            <li><svg class="icon"><use href="#i-close"/></svg> Report a contact by IP address or a weak technical signal</li>
+            <li><svg class="icon"><use href="#i-close"/></svg> Send a report to authorities without a human action</li>
+            <li><svg class="icon"><use href="#i-close"/></svg> Use dating profiles, fake jobs, fake hardship ads or impersonation as bait</li>
+            <li><svg class="icon"><use href="#i-close"/></svg> Expose private investigation records to the public</li>
+          </ul>
+          <p class="never-foot">Clear rules make the evidence stronger and keep the project on the right side.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- DEVELOPERS -->
+    <section id="developers" class="section section-alt" aria-labelledby="dev-title">
+      <div class="container developer-grid">
+        <div data-reveal>
+          <p class="eyebrow">Developers and self-hosting</p>
+          <h2 id="dev-title">Run it on your own hardware</h2>
+          <p class="section-lead">PackieAI is open source. Run the full stack on a homelab server or a small cloud VM with Docker Compose, or use the API from your own tools.</p>
+          <ul class="dev-points">
+            <li><svg class="icon"><use href="#i-check"/></svg> REST API with API-key authentication for contacts, cases, intel, evidence and the Distribution Center</li>
+            <li><svg class="icon"><use href="#i-check"/></svg> Docker production stack with Caddy, or a Cloudflare Tunnel stack that needs no open ports</li>
+            <li><svg class="icon"><use href="#i-check"/></svg> Encrypted backup and restore scripts, plus a server audit script</li>
+            <li><svg class="icon"><use href="#i-check"/></svg> Works with OpenAI-compatible providers, including free tiers and local models</li>
+          </ul>
+          <div class="dev-actions">
+            <a class="btn btn-primary" href="https://github.com/Mattjhagen/scam-bot" target="_blank" rel="noopener noreferrer">View on GitHub <svg class="icon"><use href="#i-arrow"/></svg></a>
+            <a class="btn btn-secondary" href="https://github.com/Mattjhagen/scam-bot/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">Deployment guide</a>
+            <a class="btn btn-ghost" href="https://github.com/Mattjhagen/scam-bot/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">Security runbook</a>
+          </div>
+        </div>
+        <div class="terminal-card" data-reveal>
+          <div class="terminal-head">
+            <span class="terminal-title"><svg class="icon"><use href="#i-terminal"/></svg> Quick self-host</span>
+            <button class="copy-btn" type="button" data-copy="self-host-cmd">Copy</button>
+          </div>
+          <pre id="self-host-cmd"><code>git clone https://github.com/Mattjhagen/scam-bot.git
+cd scam-bot
+cp .env.example .env
+# Fill in API_KEY, PUBLIC_HOST and provider keys
+docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build</code></pre>
+          <p class="terminal-note">Then open <code>https://your-domain/dashboard/</code> and enter your API key.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="section" aria-labelledby="faq-title">
+      <div class="container narrow">
+        <div class="section-head" data-reveal>
+          <p class="eyebrow">Questions</p>
+          <h2 id="faq-title">Good to know</h2>
+        </div>
+        <div class="faq-list" data-reveal>
+          <details>
+            <summary>Does PackieAI report scammers automatically?</summary>
+            <p>No. It collects evidence, classifies the contact and prepares reports and exports. A human reviews the case and decides whether and where to submit it. You can log the submission in the dashboard yourself.</p>
+          </details>
+          <details>
+            <summary>Which channels does it support?</summary>
+            <p>Text conversations run through Photon for iMessage, WhatsApp and SMS. Voice calls run through Twilio with WebSocket media streaming and configurable speech-to-text and text-to-speech providers. A webhook API is also available.</p>
+          </details>
+          <details>
+            <summary>What is the Honeypot Distribution Center?</summary>
+            <p>It is a dashboard module that helps you find legitimate places to publish a dedicated research number, score those opportunities with safety limits, generate safe publication copy, record manual placements and attribute inbound contacts to campaigns.</p>
+          </details>
+          <details>
+            <summary>How does campaign attribution work?</summary>
+            <p>Only reliable signals count: the inbound message or call arrived on a campaign's dedicated number, the message contains that campaign's reference code, or an administrator links the contact manually. IP addresses and landing-page visits are never used to attribute a contact.</p>
+          </details>
+          <details>
+            <summary>Is PackieAI free?</summary>
+            <p>The code is open source and you can self-host it. You pay only for the services you choose, such as a Twilio number or AI and TTS providers. Many parts work with free tiers or local models. For hosted access, contact us at <a href="mailto:info@pacmacmobile.com">info@pacmacmobile.com</a>.</p>
+          </details>
+          <details>
+            <summary>What appears in the live feed?</summary>
+            <p>Only conversations that an administrator reviews and approves in the dashboard. The public copy hides every phone number and removes private records such as handles, IP addresses, tracked links and contact details. You can remove an approved conversation at any time. PackieAI is not an emergency service; contact local authorities or your bank through official channels if you are a victim of fraud.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="cta-band" aria-labelledby="cta-title">
+      <div class="container cta-inner" data-reveal>
+        <div>
+          <p class="eyebrow">Give scammers something else to do</p>
+          <h2 id="cta-title">Ready to waste a scammer's time?</h2>
+          <p>See approved conversations, explore the open code, or ask about hosted access.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-primary btn-lg" href="mailto:info@pacmacmobile.com?subject=PackieAI%20early%20access"><svg class="icon"><use href="#i-mail"/></svg> Get early access</a>
+          <a class="btn btn-secondary btn-lg" href="#live-feed">See live feed <svg class="icon"><use href="#i-arrow"/></svg></a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="PackieAI home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64"><path d="M32 10.5 48 16.5v12.2c0 10.6-6.6 18.3-16 22.3-9.4-4-16-11.7-16-22.3V16.5L32 10.5Z" fill="#fff"/><path d="M21 32.5h5.2l2.6-6.4 4.2 12.6 3.1-6.2H43" fill="none" stroke="#0b1220" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="brand-text">Packie<span>AI</span></span>
+        </a>
+        <p>AI-powered scam interception, intelligence and evidence collection. Built for people who want to fight back safely.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Product</h4>
+        <ul>
+          <li><a href="#live-feed">Live feed</a></li>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#distribution">Distribution Center</a></li>
+          <li><a href="#evidence">Evidence pipeline</a></li>
+          <li><a href="https://scam.packieai.help/dashboard/" target="_blank" rel="noopener noreferrer">Dashboard</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Resources</h4>
+        <ul>
+          <li><a href="https://github.com/Mattjhagen/scam-bot" target="_blank" rel="noopener noreferrer">Source code</a></li>
+          <li><a href="https://github.com/Mattjhagen/scam-bot/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">Deployment guide</a></li>
+          <li><a href="https://github.com/Mattjhagen/scam-bot/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">Security notes</a></li>
+          <li><a href="mailto:info@pacmacmobile.com">Contact</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Safety</h4>
+        <ul>
+          <li><a href="#safety">Ethics and limits</a></li>
+          <li><a href="#faq">FAQ</a></li>
+          <li>Not an emergency service</li>
+          <li>Only use channels you own</li>
+          <li>No phone numbers on this site</li>
+          <li>No phone numbers on this site</li>
+        </ul>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <span>&copy; 2026 PacMac Mobile LLC. All rights reserved.</span>
+      <span>PackieAI is an anti-fraud research project. Phone numbers are never published here.</span>
+    </div>
+  </footer>
+
+  <!-- Existing site chat widget, kept from the previous packieai.help page. -->
+  <script src="https://widget.intervo.ai" id="intervoLoader" data-widget-id="73e9fd1f-9895-486e-a62f-a12ab3879eae" defer></script>
+  <script src="script.js" defer></script>
+</body>
+</html>

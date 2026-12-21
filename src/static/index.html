@@ -252,6 +252,7 @@
     <div class="tabs">
         <button class="tab active" onclick="showTab('overview', this)">Overview</button>
         <button class="tab" onclick="showTab('inbox', this)">Inbox</button>
+        <button class="tab" onclick="showTab('showcase', this)">Live Feed</button>
         <button class="tab" onclick="showTab('personas', this)">Personas</button>
         <button class="tab" onclick="showTab('users', this)">Users</button>
         <button class="tab" onclick="showTab('scam-numbers', this)">Scam Numbers</button>
@@ -305,6 +306,21 @@
                 <thead><tr><th>Last activity</th><th>Channel</th><th>Scammer handle</th><th>Persona</th><th>Score</th><th>Scam?</th><th>Msgs</th><th>Evidence</th><th>Hits</th><th></th></tr></thead>
                 <tbody id="inbox-body"><tr><td colspan="10" class="empty-state">Loading...</td></tr></tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- Public live feed -->
+    <div id="showcase" class="tab-content">
+        <div class="card">
+            <div class="spread">
+                <h2>Public Live Feed</h2>
+                <div class="row">
+                    <a class="btn btn-sm btn-ghost" href="https://packieai.help/#live-feed" target="_blank" rel="noopener noreferrer">Open public site</a>
+                    <button class="btn btn-sm btn-ghost" onclick="loadShowcase()">Refresh</button>
+                </div>
+            </div>
+            <p class="muted">Approved conversations appear on packieai.help. Nothing goes public without your action below. Phone numbers are removed automatically. Review text before approving, and keep victim or private details out of titles and summaries.</p>
+            <div id="showcase-list"><div class="empty-state">Loading...</div></div>
         </div>
     </div>
 
@@ -808,6 +824,7 @@ const state = {
     personas: [],
     numbers: [],
     currentConversation: null,
+    currentShowcase: null,
 };
 
 function esc(value) {
@@ -952,6 +969,7 @@ function showTab(name, el) {
     if (el) el.classList.add('active');
     if (name === 'overview') loadOverview();
     if (name === 'inbox') loadConversations();
+    if (name === 'showcase') loadShowcase();
     if (name === 'personas') loadPersonas();
     if (name === 'users') loadUsers();
     if (name === 'scam-numbers') loadScamNumbers();
@@ -1081,11 +1099,13 @@ async function downloadScammersCsv() {
 // --- Conversation modal ---
 async function openConversation(id) {
     try {
-        const [conv, personasData] = await Promise.all([
+        const [conv, personasData, showcaseData] = await Promise.all([
             api('/api/conversations/' + id),
             api('/api/personas').catch(() => ({ items: [] })),
+            api('/api/showcase?conversation_id=' + id).catch(() => ({ items: [] })),
         ]);
         state.currentConversation = conv;
+        state.currentShowcase = (showcaseData.items && showcaseData.items[0]) || null;
         state.personas = Array.isArray(personasData) ? personasData : (personasData.items || []);
         document.getElementById('modal-title').textContent = 'Conversation #' + conv.id + ' - ' + conv.peer_handle;
         const messages = conv.messages.map(m =>
@@ -1107,6 +1127,25 @@ async function openConversation(id) {
             : '<span class="muted">No tracked links sent.</span>';
         const personaOptions = state.personas.map(p =>
             '<option value="' + esc(p.key) + '"' + (p.key === conv.persona_key ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
+        const sc = state.currentShowcase;
+        const scPublished = !!(sc && sc.status === 'published');
+        const defaultTitle = 'Honeypot conversation: ' + (conv.scam_type || 'suspicious contact');
+        const showcaseBox =
+            '<h3>Public live feed</h3>' +
+            '<div style="padding:12px;border:1px solid rgba(255,255,255,0.12);border-radius:12px;background:rgba(7,11,20,0.45)">' +
+                '<p class="muted" style="margin:0 0 8px">Push this conversation to the public showcase on packieai.help. Phone numbers are hidden automatically. Only approved copy is public; private records and tracked-link data are never included.</p>' +
+                (sc ? '<div class="row" style="margin-bottom:8px"><span class="badge ' + (scPublished ? 'badge-safe' : 'badge-muted') + '">' + (scPublished ? 'published on live feed' : 'removed from feed') + '</span>' +
+                    (scPublished ? '<span class="muted">Approved ' + esc(fmtDate(sc.published_at_full || sc.published_at)) + '</span>' : '') + '</div>' : '') +
+                '<div class="form-row" style="margin-bottom:8px"><input type="text" id="showcase-title" maxlength="140" placeholder="Public title (no phone numbers)" value="' + esc(sc ? sc.title : defaultTitle) + '"></div>' +
+                '<div class="form-row" style="margin-bottom:8px"><textarea id="showcase-summary" maxlength="500" placeholder="Short summary for the public card (optional)">' + esc(sc ? (sc.summary || '') : '') + '</textarea></div>' +
+                '<div class="row">' +
+                    (scPublished
+                        ? '<button class="btn btn-sm" onclick="updateShowcaseFromConversation()">Update on live feed</button>' +
+                          '<button class="btn btn-sm btn-danger" onclick="removeShowcaseFromConversation()">Remove from live feed</button>'
+                        : '<button class="btn btn-sm" onclick="publishConversationToShowcase()">' + (sc ? 'Republish to live feed' : 'Approve for live feed') + '</button>') +
+                    '<a class="btn btn-sm btn-ghost" href="https://packieai.help/#live-feed" target="_blank" rel="noopener noreferrer">Open public site</a>' +
+                '</div>' +
+            '</div>';
         document.getElementById('modal-body').innerHTML =
             '<div class="row" style="margin-bottom:12px">' +
                 (conv.mode === 'trusted' ? '<span class="badge badge-safe">trusted</span>' : '<span class="badge badge-ch">honeypot</span>') +
@@ -1125,7 +1164,8 @@ async function openConversation(id) {
             '<h3>Persona</h3><div class="row">' +
                 '<select id="modal-persona" style="padding:8px;border-radius:10px;background:#070b14;color:#e5e7eb;border:1px solid rgba(255,255,255,0.14)">' + personaOptions + '</select>' +
                 '<button class="btn btn-sm" onclick="saveConversationPersona()">Switch persona</button>' +
-            '</div>';
+            '</div>' +
+            showcaseBox;
         document.getElementById('conv-modal').classList.add('open');
     } catch (err) {
         showToast('Could not load conversation: ' + err.message, 'error');
@@ -1145,6 +1185,116 @@ async function saveConversationPersona() {
         });
         showToast('Persona switched to ' + key);
         openConversation(state.currentConversation.id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Public live feed ---
+async function publishConversationToShowcase() {
+    if (!state.currentConversation) return;
+    const title = (document.getElementById('showcase-title').value || '').trim();
+    const summary = (document.getElementById('showcase-summary').value || '').trim();
+    try {
+        await api('/api/showcase', {
+            method: 'POST',
+            body: JSON.stringify({ conversation_id: state.currentConversation.id, title: title, summary: summary }),
+        });
+        showToast('Conversation approved and pushed to the live feed');
+        openConversation(state.currentConversation.id);
+        if (document.getElementById('showcase').classList.contains('active')) loadShowcase();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function updateShowcaseFromConversation() {
+    if (!state.currentShowcase || !state.currentConversation) return;
+    const title = (document.getElementById('showcase-title').value || '').trim();
+    const summary = (document.getElementById('showcase-summary').value || '').trim();
+    try {
+        await api('/api/showcase/' + state.currentShowcase.id, {
+            method: 'PATCH',
+            body: JSON.stringify({ title: title, summary: summary, refresh: true, status: 'published' }),
+        });
+        showToast('Live feed entry updated from this conversation');
+        openConversation(state.currentConversation.id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function removeShowcaseFromConversation() {
+    if (!state.currentShowcase || !state.currentConversation) return;
+    if (!confirm('Remove this conversation from the public live feed?')) return;
+    try {
+        await api('/api/showcase/' + state.currentShowcase.id, {
+            method: 'PATCH', body: JSON.stringify({ status: 'removed' }),
+        });
+        showToast('Removed from the public live feed');
+        openConversation(state.currentConversation.id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadShowcase() {
+    const box = document.getElementById('showcase-list');
+    if (!box) return;
+    try {
+        const data = await api('/api/showcase');
+        const items = data.items || [];
+        if (!items.length) {
+            box.innerHTML = '<div class="empty-state">No conversations approved yet. Open a conversation in Inbox and use "Approve for live feed".</div>';
+            return;
+        }
+        box.innerHTML = items.map(item => {
+            const published = item.status === 'published';
+            const bubbles = (item.messages || []).slice(0, 8).map(m =>
+                '<div class="bubble ' + (m.role === 'scammer' ? 'in' : 'out') + '"><span class="who">' + (m.role === 'scammer' ? 'Scammer' : esc(item.persona || 'Persona')) + '</span>' + esc(m.text) + '</div>').join('');
+            const chips = (item.indicators || []).map(ind =>
+                '<span class="chip"><b>' + esc(ind.label || ind.kind) + '</b> ' + esc(ind.value) + '</span>').join('');
+            return '<div style="padding:14px;border:1px solid rgba(255,255,255,0.1);border-radius:12px;margin-bottom:12px;background:rgba(7,11,20,0.4)">' +
+                '<div class="spread" style="margin-bottom:6px"><div><span class="badge ' + (published ? 'badge-safe' : 'badge-muted') + '">' + (published ? 'published' : 'removed') + '</span> ' +
+                    '<span class="badge badge-ch">' + esc(item.channel || 'chat') + '</span> ' +
+                    '<span class="badge badge-muted">' + esc(item.classification || 'Unclassified') + '</span> ' +
+                    (item.category ? '<span class="badge badge-muted">' + esc(item.category) + '</span> ' : '') +
+                    '<span class="muted">' + esc(item.persona || '') + ' &middot; ' + (item.message_count || 0) + ' messages</span></div>' +
+                    '<span class="muted">' + (published ? 'Approved ' + esc(fmtDate(item.published_at_full || item.published_at)) : 'Removed ' + esc(fmtDate(item.removed_at))) + '</span></div>' +
+                '<div style="font-weight:600;margin-bottom:4px">' + esc(item.title) + '</div>' +
+                (item.summary ? '<div class="muted" style="margin-bottom:8px">' + esc(item.summary) + '</div>' : '') +
+                '<div class="chat" style="max-height:190px;overflow:auto;margin-bottom:8px">' + bubbles + '</div>' +
+                (chips ? '<div class="chips" style="margin-bottom:8px">' + chips + '</div>' : '') +
+                '<div class="row">' +
+                    '<button class="btn btn-sm btn-ghost" onclick="openConversation(' + item.conversation_id + ')">Open conversation</button>' +
+                    '<button class="btn btn-sm btn-ghost" onclick="refreshShowcase(' + item.id + ')">Refresh snapshot</button>' +
+                    (published
+                        ? '<button class="btn btn-sm" onclick="setShowcaseStatus(' + item.id + ',\'removed\')">Remove from feed</button>'
+                        : '<button class="btn btn-sm" onclick="setShowcaseStatus(' + item.id + ',\'published\')">Republish</button>') +
+                    '<a class="btn btn-sm btn-ghost" href="https://packieai.help/#live-feed" target="_blank" rel="noopener noreferrer">View on site</a>' +
+                    '<button class="btn btn-sm btn-danger" onclick="deleteShowcase(' + item.id + ')">Delete</button>' +
+                '</div>' +
+            '</div>';
+        }).join('');
+    } catch (err) {
+        box.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>';
+    }
+}
+
+async function setShowcaseStatus(id, status) {
+    try {
+        await api('/api/showcase/' + id, { method: 'PATCH', body: JSON.stringify({ status: status }) });
+        showToast(status === 'published' ? 'Republished to the live feed' : 'Removed from the live feed');
+        loadShowcase();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function refreshShowcase(id) {
+    try {
+        await api('/api/showcase/' + id + '/refresh', { method: 'POST', body: JSON.stringify({}) });
+        showToast('Public snapshot refreshed from the current conversation');
+        loadShowcase();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function deleteShowcase(id) {
+    if (!confirm('Delete this live feed entry? The conversation itself is not deleted.')) return;
+    try {
+        await api('/api/showcase/' + id, { method: 'DELETE' });
+        showToast('Live feed entry deleted');
+        loadShowcase();
     } catch (err) { showToast(err.message, 'error'); }
 }
 

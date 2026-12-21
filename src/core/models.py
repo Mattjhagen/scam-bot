@@ -712,3 +712,30 @@ class DistributionAttribution(Base):
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class PublicShowcase(Base):
+    """Administrator-approved public snapshot of a conversation for the live feed.
+
+    Stores a sanitized copy at approval time so later private changes never leak.
+    Phone numbers are scrubbed before storage and again before public serialization.
+    """
+    __tablename__ = "public_showcase"
+
+    id = Column(Integer, primary_key=True, index=True)
+    showcase_uid = Column(String(40), unique=True, index=True, nullable=False)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), unique=True, nullable=False, index=True)
+    status = Column(String(20), default="published", index=True)  # published | removed
+    title = Column(String(200), nullable=False)
+    summary = Column(Text, nullable=True)
+    channel = Column(String(30), nullable=True)
+    persona_name = Column(String(120), nullable=True)
+    classification_label = Column(String(60), nullable=True)
+    scam_category = Column(String(80), nullable=True)
+    messages_json = Column(JSON, default=list)
+    indicators_json = Column(JSON, default=list)
+    message_count = Column(Integer, default=0)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    published_at = Column(DateTime, nullable=True)
+    removed_at = Column(DateTime, nullable=True)

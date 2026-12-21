@@ -168,6 +168,20 @@ Setup steps and API reference: [docs/SETTINGS.md](docs/SETTINGS.md).
 
 Details, provider verification result, env vars and API: [docs/SYNTHETIC_PERSONAS.md](docs/SYNTHETIC_PERSONAS.md).
 
+## Public site (`packieai.help`)
+
+The rebuilt static landing page is in [`site/`](site/README.md) (`index.html`, `style.css`, `script.js`, `assets/favicon.svg`, `CNAME`). It shows the current platform: voice and text honeypots, AI personas, classification and memory, evidence vault and cases, intel graph, human-reviewed reports, and the Honeypot Distribution Center.
+
+The live domain is hosted by GitHub Pages from `Mattjhagen/PackieAIStatic`. Copy the files from `site/` to the root of that repository to publish them. Preview locally with `python3 -m http.server 8080 --directory site`.
+
+### Approved live feed (public showcase)
+
+- The landing page has a **Live feed** section that reads `GET https://scam.packieai.help/api/public/showcase`. Only conversations approved by an admin in the dashboard appear. Nothing is auto-published.
+- Open a conversation in **Inbox**, then use **Public live feed → Approve for live feed**. The **Live Feed** tab lists entries and lets you edit, refresh, remove, republish or delete them.
+- **Phone-number rule:** research and personal phone numbers are never published on the public site. The server scrubs every phone number from public snapshots (messages, titles, summaries, indicators) and the browser scrubs again before rendering. Do not add a phone number or `tel:` link to `site/`.
+- Public snapshots exclude conversation/contact/case IDs, peer handles, IPs, tracked-link tokens and tracking hits. `/api/public/` is exempt from Cloudflare Access, rate-limited in the public bucket and returns `X-Robots-Tag: noindex, nofollow`.
+- **Docs**: [docs/SHOWCASE.md](docs/SHOWCASE.md).
+
 ## Testing
 
 ```bash
