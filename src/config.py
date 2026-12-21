@@ -100,8 +100,11 @@ class _Settings:
         self.REPLY_DELAY_MIN = float(os.getenv("REPLY_DELAY_MIN", "3"))
         self.REPLY_DELAY_MAX = float(os.getenv("REPLY_DELAY_MAX", "20"))
         self.REPLY_TYPING_CPS = float(os.getenv("REPLY_TYPING_CPS", "14"))
-        # Public base URL for tracked links (falls back to https://PUBLIC_HOST)
+        # Public base URL for tracked links (falls back to https://PUBLIC_HOST).
+        # Set this to a separate neutral domain so links do not expose the ScamBot host.
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
+        # Photo shown on the tracked page (file in src/static/photos/)
+        self.TRACKED_PHOTO = os.getenv("TRACKED_PHOTO", "elderly_cardholder.jpg")
         self.GEOIP_ENABLED = os.getenv("GEOIP_ENABLED", "true").lower() == "true"
         self.EXPORT_DIR = os.getenv("EXPORT_DIR", str(_BASE_DIR / "data" / "exports"))
         self.ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", str(_BASE_DIR / "data" / "attachments"))

@@ -4,12 +4,13 @@ import base64
 import ipaddress
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Optional
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from ..config import settings
 from ..core.database import SessionLocal
@@ -135,45 +136,46 @@ def record_hit(db, link: TrackedLink, request: Request, hit_type: str = "link") 
     return hit
 
 
-def _photo_page_html(token: str, label: str) -> str:
-    """Mock 'photo of my card' page. Logs the open and embeds a tracking pixel."""
-    label_safe = (label or "IMG_2041.jpg").replace("<", "").replace(">", "")
+PHOTO_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "photos")
+
+
+def _photo_filename() -> str:
+    name = os.path.basename(getattr(settings, "TRACKED_PHOTO", "") or "elderly_cardholder.jpg")
+    if not os.path.isfile(os.path.join(PHOTO_DIR, name)):
+        name = "elderly_cardholder.jpg"
+    return name
+
+
+def _photo_page_html(token: str, label: str, base_url: str = "") -> str:
+    """Neutral 'shared photo' page. Logs the open and embeds a tracking pixel."""
+    label_safe = (label or "IMG_2041.jpg").replace("<", "").replace(">", "").replace('"', "")
+    base = (base_url or "").rstrip("/")
+    og_image = f"{base}/t/{token}/photo.jpg"
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{label_safe}</title>
+<meta property="og:title" content="{label_safe}">
+<meta property="og:type" content="website">
+<meta property="og:image" content="{og_image}">
+<meta property="og:image:width" content="900">
+<meta property="og:image:height" content="669">
 <style>
  body {{ margin:0; background:#0b0f17; color:#e5e7eb; font-family:-apple-system,Segoe UI,Roboto,sans-serif; }}
- header {{ padding:14px 18px; background:#111827; border-bottom:1px solid #1f2937; font-size:14px; color:#9ca3af; }}
- main {{ max-width:640px; margin:24px auto; padding:0 16px; }}
- .photo {{ background:#fff; border-radius:12px; padding:10px; box-shadow:0 10px 40px rgba(0,0,0,.5); }}
- .caption {{ margin-top:14px; color:#9ca3af; font-size:13px; text-align:center; }}
+ header {{ padding:12px 16px; background:#111827; border-bottom:1px solid #1f2937; font-size:13px; color:#9ca3af; }}
+ main {{ max-width:680px; margin:18px auto; padding:0 12px; }}
+ .photo {{ background:#fff; border-radius:10px; overflow:hidden; box-shadow:0 10px 40px rgba(0,0,0,.5); }}
+ .photo img {{ display:block; width:100%; height:auto; }}
+ .caption {{ margin-top:12px; color:#9ca3af; font-size:12px; text-align:center; }}
 </style></head>
 <body>
 <header>Shared photo &middot; {label_safe}</header>
 <main>
   <div class="photo">
-    <svg viewBox="0 0 640 404" width="100%" role="img" aria-label="Photo">
-      <defs>
-        <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#0f172a"/>
-        </linearGradient>
-        <filter id="blur"><feGaussianBlur stdDeviation="2.2"/></filter>
-      </defs>
-      <rect width="640" height="404" fill="#c8b89a"/>
-      <rect x="90" y="60" width="460" height="284" rx="22" fill="url(#card)"/>
-      <rect x="122" y="100" width="72" height="52" rx="8" fill="#fbbf24"/>
-      <g filter="url(#blur)" fill="#e2e8f0" opacity="0.9">
-        <rect x="122" y="190" width="300" height="18" rx="6"/>
-        <rect x="122" y="222" width="240" height="18" rx="6"/>
-        <rect x="122" y="282" width="140" height="16" rx="6"/>
-        <rect x="470" y="278" width="48" height="24" rx="6"/>
-      </g>
-      <text x="320" y="388" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#6b5b45">IMG_2041 &middot; shared photo</text>
-    </svg>
+    <img src="{og_image}" width="900" height="669" alt="{label_safe}">
   </div>
-  <div class="caption">Opened from a secure share link.</div>
+  <div class="caption">Sent from an iPhone</div>
 </main>
 <img src="/t/{token}.png" width="1" height="1" alt="" style="position:absolute;left:-9999px">
 </body></html>"""
@@ -229,6 +231,23 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
     return JSONResponse({"ok": True, "event": event_type}, status_code=200)
 
 
+@router.get("/t/{token}/photo.jpg")
+async def tracked_photo(token: str):
+    """The photo shown on the tracked page (looks like a real shared iPhone photo)."""
+    db = SessionLocal()
+    try:
+        link = db.query(TrackedLink).filter_by(token=token).first()
+        if not link:
+            return Response(content="Not found", status_code=404, media_type="text/plain")
+    finally:
+        db.close()
+    return FileResponse(
+        os.path.join(PHOTO_DIR, _photo_filename()),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 @router.get("/t/{token}.png")
 async def tracked_pixel(token: str, request: Request):
     db = SessionLocal()
@@ -258,6 +277,9 @@ async def tracked_link(token: str, request: Request):
                 f"<body><p>Loading shared content...</p><img src='/t/{token}.png' width='1' height='1' alt=''></body></html>"
             )
             return HTMLResponse(html, headers={"Cache-Control": "no-store"})
-        return HTMLResponse(_photo_page_html(token, link.label or "Shared photo"), headers={"Cache-Control": "no-store"})
+        return HTMLResponse(
+            _photo_page_html(token, link.label or "Shared photo", str(request.base_url)),
+            headers={"Cache-Control": "no-store"},
+        )
     finally:
         db.close()

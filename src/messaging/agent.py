@@ -365,7 +365,8 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             conversation.persona_key = persona.key
             reply_text = await _generate_persona_reply(db, conversation, persona, inbound_text, inbound_message.id)
             if tracker_due(db, conversation, inbound_text):
-                link = create_tracked_link(db, conversation, label=f"turn {conversation.message_count}")
+                photo_label = f"IMG_{2100 + (conversation.id * 37 + (conversation.message_count or 0)) % 800}.jpg"
+                link = create_tracked_link(db, conversation, label=photo_label)
                 reply_text = f"{reply_text.rstrip()} {TRACKER_SENTENCE.format(url=intel.build_tracked_url(link.token))}"
                 logger.info("[HONEYPOT] Dropped tracked link %s for conversation %s", link.token, conversation.id)
 
