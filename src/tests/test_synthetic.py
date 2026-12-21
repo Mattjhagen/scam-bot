@@ -295,9 +295,12 @@ def test_synthetic_records_never_enter_real_contacts_cases_or_evidence(client, m
     after = snapshot()
     assert before == after  # no contact, case, conversation, evidence, message or intel rows created or changed
 
-    # Persona JSON is not readable through real investigation endpoints
-    assert client.get(f"/api/cases/{s['persona_id']}", headers=HEADERS).status_code == 404
+    # Persona data is not reachable through real investigation endpoints
     assert client.get("/api/contacts", params={"q": p["persona_uid"]}, headers=HEADERS).json()["items"] == []
+    all_cases = client.get("/api/cases", params={"limit": 500}, headers=HEADERS).text
+    assert p["persona_uid"] not in all_cases and "42 Mockingbird Way" not in all_cases
+    # Delete + snapshot check above proves no real case/contact/evidence rows were touched
+    assert before["cases_ids"] == after["cases_ids"] and before["contact_ids"] == after["contact_ids"]
 
 
 def test_persona_consistency_survives_restart(client, monkeypatch):

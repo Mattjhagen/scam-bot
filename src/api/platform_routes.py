@@ -38,6 +38,8 @@ from ..core.models import (
     TrackedHit,
     WalletIntel,
 )
+from ..core import file_safety
+from ..core.security import log_event
 from ..evidence import vault
 from ..evidence.evidence_export import export_evidence_bundle
 from ..intelligence import crypto_intel, domain_intel, phone_intel, relationship_graph
@@ -205,6 +207,7 @@ def list_evidence(
 
 @router.post("/api/evidence", status_code=201, dependencies=[Depends(_auth)])
 async def create_evidence(
+    request: Request,
     evidence_type: str = Form(...), source: str = Form("manual"), content_text: Optional[str] = Form(None),
     case_id: Optional[int] = Form(None), conversation_id: Optional[int] = Form(None),
     phone: Optional[str] = Form(None), url: Optional[str] = Form(None), wallet: Optional[str] = Form(None),
@@ -225,16 +228,17 @@ async def create_evidence(
     file_name = None
     file_type = None
     if file is not None:
-        ext = os.path.splitext(file.filename or "")[1].lower()
-        if ext in BLOCKED_EXTENSIONS:
-            raise HTTPException(status_code=415, detail="This file type is not accepted as evidence upload")
         file_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(file_bytes) > MAX_UPLOAD_BYTES:
+            log_event("blocked_upload", "warning", request, detail="file too large (limit 10 MB)")
             raise HTTPException(status_code=413, detail="File too large (limit 10 MB)")
-        if not file_bytes:
-            raise HTTPException(status_code=422, detail="Empty file")
-        file_name = os.path.basename(file.filename or "upload.bin")
-        file_type = file.content_type
+        try:
+            checked = file_safety.validate_upload(file.filename, file_bytes, file.content_type)
+        except file_safety.UnsafeFileError as exc:
+            log_event("blocked_upload", "warning", request, detail=f"upload rejected: {exc}")
+            raise HTTPException(status_code=415, detail=str(exc))
+        file_name = checked["safe_name"]
+        file_type = checked["media_type"]
     if file_bytes is None and not content_text:
         raise HTTPException(status_code=422, detail="Provide content_text or a file")
     item = vault.add_evidence(
@@ -270,9 +274,18 @@ def evidence_history(evidence_id: int, db: Session = Depends(get_db)):
 def download_evidence(evidence_id: int, db: Session = Depends(get_db)):
     item = _evidence_or_404(db, evidence_id)
     if item.file_path and os.path.isfile(item.file_path):
+        # Only serve files from inside the evidence directory.
+        base = os.path.realpath(vault.evidence_dir())
+        real = os.path.realpath(item.file_path)
+        if os.path.commonpath([base, real]) != base:
+            raise HTTPException(status_code=404, detail="Evidence file is outside the evidence store")
         vault.log_access(db, item, "downloaded", actor="api")
-        ext = os.path.splitext(item.file_path)[1]
-        return FileResponse(item.file_path, filename=f"{item.evidence_uid}{ext}", media_type=item.file_type or "application/octet-stream", headers={"X-Evidence-SHA256": item.sha256 or ""})
+        ext = file_safety.safe_extension(real) or ".bin"
+        media = file_safety.safe_content_type_for_path(real)
+        return FileResponse(
+            real, filename=f"{item.evidence_uid}{ext}", media_type=media,
+            headers={"X-Evidence-SHA256": item.sha256 or "", "Content-Disposition": f'attachment; filename="{item.evidence_uid}{ext}"'},
+        )
     if item.content_text is not None:
         vault.log_access(db, item, "downloaded", actor="api")
         return Response(item.content_text, media_type="text/plain", headers={"X-Evidence-SHA256": item.sha256 or "", "Content-Disposition": f'attachment; filename="{item.evidence_uid}.txt"'})

@@ -255,6 +255,7 @@
         <button class="tab" onclick="showTab('cases', this)">Cases</button>
         <button class="tab" onclick="showTab('contacts', this)">Contacts</button>
         <button class="tab" onclick="showTab('synthetic', this)">Synthetic Personas</button>
+        <button class="tab" onclick="showTab('security', this)">Security</button>
         <button class="tab" onclick="showTab('reports', this)">Reports</button>
         <button class="tab" onclick="showTab('community', this)">Community</button>
         <button class="tab" onclick="showTab('export', this)">Export</button>
@@ -534,6 +535,20 @@
             <h2>Synthetic Records</h2>
             <table><thead><tr><th>Persona</th><th>Display name</th><th>Synthetic address</th><th>Provider status</th><th>Test sessions</th><th>Created</th><th></th></tr></thead><tbody id="synthetic-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
             <div id="synthetic-detail" style="margin-top:12px"></div>
+        </div>
+    </div>
+
+    <!-- Security status and audit events -->
+    <div id="security" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Security Status</h2><button class="btn btn-sm btn-ghost" onclick="loadSecurity()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Application-level status and recent security events. Server firewall, SSH and OS logs must be checked on the server (see docs/SECURITY.md). Events never store API keys, passwords or message bodies.</p>
+            <div class="chips" id="security-status"><span class="chip">Loading...</span></div>
+        </div>
+        <div class="card">
+            <h2>Recent Security Events</h2>
+            <div class="chips" id="security-counts" style="margin-bottom:10px"></div>
+            <table><thead><tr><th>Time</th><th>Kind</th><th>Severity</th><th>IP</th><th>Method / Path</th><th>Status</th><th>Detail</th></tr></thead><tbody id="security-events"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
         </div>
     </div>
 
@@ -841,6 +856,7 @@ function showTab(name, el) {
     if (name === 'cases') loadCases();
     if (name === 'contacts') loadContacts();
     if (name === 'synthetic') loadSynthetic();
+    if (name === 'security') loadSecurity();
     if (name === 'reports') loadReports();
     if (name === 'community') loadCommunity();
     if (name === 'export') loadConversations(true);
@@ -1926,6 +1942,45 @@ async function deleteAi(id) {
         await api('/api/settings/ai/' + id, { method: 'DELETE' });
         showToast('AI provider deleted'); loadSettings();
     } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Security status and audit events ---
+async function loadSecurity() {
+    try {
+        const o = await api('/api/security/overview');
+        const chip = (k, v) => '<span class="chip">' + esc(k) + ': <b>' + esc(v) + '</b></span>';
+        const disk = o.disk || {};
+        const backup = o.backup || {};
+        const c = o.events_24h || {};
+        document.getElementById('security-status').innerHTML =
+            chip('Environment', o.environment) + chip('Debug', o.debug ? 'ON (turn off in production)' : 'off') +
+            chip('API key', o.api_key_set ? 'set' : 'NOT SET') +
+            chip('Dashboard sign-in gate', o.cloudflare_access_gate ? 'Cloudflare Access ON' : 'OFF') +
+            chip('Webhook secret', o.webhook_secret_set ? 'set' : 'NOT SET') +
+            chip('Twilio signatures', o.twilio_signature_check ? 'checked' : 'off') +
+            chip('Rate limits', o.rate_limits && o.rate_limits.enabled ? 'on' : 'off') +
+            chip('Disk used', disk.used_percent != null ? disk.used_percent + '%' : 'unknown') +
+            chip('Backup', backup.status === 'ok' ? ('latest ' + backup.age_hours + 'h ago') : (backup.status || 'none found'));
+        document.getElementById('security-counts').innerHTML =
+            chip('Last 24h: failed auth', c.auth_failed || 0) + chip('Access denied', c.access_denied || 0) +
+            chip('Rate limited', c.rate_limited || 0) + chip('Blocked uploads', c.blocked_upload || 0) +
+            chip('Bad webhook signatures', c.invalid_webhook_signature || 0) +
+            chip('Prompt injection alerts', c.prompt_injection_suspected || 0) +
+            chip('SSRF blocked', c.ssrf_blocked || 0);
+    } catch (err) {
+        document.getElementById('security-status').innerHTML = '<span class="chip">' + esc(err.message) + '</span>';
+    }
+    try {
+        const data = await api('/api/security/events?limit=100');
+        const tbody = document.getElementById('security-events');
+        tbody.innerHTML = (data.items || []).length ? data.items.map(e =>
+            '<tr><td>' + esc(fmtDate(e.created_at)) + '</td><td>' + esc(e.kind) + '</td><td>' + esc(e.severity) + '</td>' +
+            '<td>' + esc(e.ip || '-') + '</td><td>' + esc((e.method || '') + ' ' + (e.path || '')) + '</td>' +
+            '<td>' + esc(e.status_code == null ? '-' : e.status_code) + '</td><td>' + esc(e.detail || '') + '</td></tr>'
+        ).join('') : '<tr><td colspan="7" class="empty-state">No security events recorded yet.</td></tr>';
+    } catch (err) {
+        document.getElementById('security-events').innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
 }
 
 // --- Synthetic test personas (development / QA only) ---

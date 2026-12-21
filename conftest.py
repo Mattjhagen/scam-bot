@@ -38,8 +38,10 @@ def pytest_configure(config):
 def pytest_runtest_teardown(item, nextitem):
     from src.core.models import (
         User, CallRecord, ScamReport, ScamNumber, Notification, UserNote,
-        Persona, Conversation, ConversationMessage, IntelEntity, TrackedLink, TrackedHit, WebhookEvent,
+        Persona, Conversation, ConversationMessage, IntelEntity, TrackedLink, TrackedHit, WebhookEvent, SecurityEvent,
     )
+    from src.core.security import reset_rate_limits
+    reset_rate_limits()
     from src.messaging.personas import seed_personas
     db = SessionLocal()
     try:
@@ -49,6 +51,7 @@ def pytest_runtest_teardown(item, nextitem):
         db.query(ConversationMessage).delete()
         db.query(Conversation).delete()
         db.query(WebhookEvent).delete()
+        db.query(SecurityEvent).delete()
         db.query(Persona).delete()
         db.query(UserNote).delete()
         db.query(Notification).delete()

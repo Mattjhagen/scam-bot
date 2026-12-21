@@ -18,7 +18,9 @@ from .api.platform_routes import router as platform_router
 from .api.contact_routes import router as contact_router
 from .api.settings_routes import router as settings_router
 from .api.synthetic_routes import router as synthetic_router
+from .api.security_routes import router as security_router
 from .core.cf_access import cloudflare_access_middleware
+from .core.security import security_middleware
 from .messaging.personas import seed_personas
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -57,20 +59,26 @@ app = FastAPI(
     redoc_url=None if settings.ENV == "production" else "/redoc",
 )
 
-allowed_origins = ["http://localhost:8000"]
+# CORS is only for the same host. The dashboard is same-origin and needs no CORS.
+# Never allow plain http or arbitrary origins in production.
+allowed_origins = []
 if settings.PUBLIC_HOST:
     allowed_origins.append(f"https://{settings.PUBLIC_HOST}")
-    allowed_origins.append(f"http://{settings.PUBLIC_HOST}")
+if settings.ENV != "production":
+    allowed_origins.append("http://localhost:8000")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["X-API-Key", "Content-Type", "Cf-Access-Jwt-Assertion"],
 )
 
+# Order: security middleware is added last, so it runs first and adds headers to every
+# response (including Cloudflare Access rejections).
 app.middleware("http")(cloudflare_access_middleware)
+app.middleware("http")(security_middleware)
 
 app.mount("/dashboard", StaticFiles(directory=STATIC_DIR, html=True), name="dashboard")
 
@@ -86,10 +94,14 @@ app.include_router(platform_router)
 app.include_router(contact_router)
 app.include_router(settings_router)
 app.include_router(synthetic_router)
+app.include_router(security_router)
 
 
 @app.get("/")
 async def root():
+    if settings.ENV == "production":
+        # Do not publish the route inventory to unauthenticated visitors.
+        return {"service": "ScamBot", "status": "running"}
     return {
         "service": "ScamBot",
         "version": "1.0.0",

@@ -5,6 +5,8 @@
 #
 # Serves the app at https://<DOMAIN> with automatic HTTPS (Caddy).
 # Requires DOMAIN, PUBLIC_HOST and TRACKED_LINK_BASE (https://<DOMAIN>) in .env.
+# Only Caddy publishes ports (80/443). The app (8000) and Redis stay on a pinned
+# private network and are never published to the host.
 services:
   scam-bot:
     build:
@@ -17,23 +19,51 @@ services:
     env_file: ../.env
     environment:
       PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
       DATABASE_URL: sqlite:////app/data/scam_bot.db
       RECORDING_DIR: /app/data/recordings
       EXPORT_DIR: /app/data/exports
       ATTACHMENT_DIR: /app/data/attachments
+      EVIDENCE_DIR: /app/data/evidence
+      REPORT_DIR: /app/data/reports
       REDIS_URL: redis://redis:6379/0
+      # App is only reachable through Caddy (pinned IP below), so forwarded headers are trusted from Caddy only.
+      TRUST_PROXY_HEADERS: "true"
+    command:
+      - uvicorn
+      - src.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips=172.30.0.2
     volumes:
       - scambot-data:/app/data
     depends_on:
       - redis
     expose:
       - "8000"
+    networks:
+      backend:
+        ipv4_address: 172.30.0.3
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
+    # Internal only: not published, no host port.
+    networks:
+      - backend
 
   caddy:
     image: caddy:2-alpine
@@ -49,6 +79,16 @@ services:
       - caddy-config:/config
     depends_on:
       - scam-bot
+    networks:
+      backend:
+        ipv4_address: 172.30.0.2
+
+networks:
+  backend:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 volumes:
   scambot-data:

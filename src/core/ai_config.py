@@ -6,6 +6,7 @@ generation. When no active provider exists, the .env values are used.
 
 import base64
 import hashlib
+import ipaddress
 import logging
 from datetime import datetime, timezone
 from typing import Optional
@@ -64,7 +65,40 @@ def mask_key(value: Optional[str]) -> Optional[str]:
     return "*" * min(8, len(value) - 4) + value[-4:]
 
 
-def validate_base_url(url: str) -> str:
+METADATA_HOSTNAMES = {"metadata", "metadata.google.internal", "metadata.goog", "instance-data"}
+LOCAL_PROVIDERS = {"ollama", "custom"}
+
+
+def _host_is_local_or_private(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    if host in ("localhost", "host.docker.internal", "gateway.docker.internal") or host.endswith((".local", ".internal", ".localhost")):
+        return True
+    try:
+        addr = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return (not addr.is_global) or addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_unspecified
+
+
+def _host_is_metadata_or_link_local(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    if host in METADATA_HOSTNAMES:
+        return True
+    try:
+        addr = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    # AWS IPv6 instance metadata endpoint.
+    if addr == ipaddress.ip_address("fd00:ec2::254"):
+        return True
+    return addr.is_link_local or addr.is_unspecified or addr.is_multicast
+
+
+def validate_base_url(url: str, provider: Optional[str] = None) -> str:
     url = (url or "").strip().rstrip("/")
     if not url:
         raise AIConfigError("Base URL is required (for example https://api.groq.com/openai/v1)")
@@ -75,6 +109,16 @@ def validate_base_url(url: str) -> str:
         raise AIConfigError("Base URL must start with http:// or https:// and include a host")
     if parsed.username or parsed.password:
         raise AIConfigError("Do not put credentials in the Base URL. Use the API key field.")
+    host = parsed.hostname.lower().rstrip(".")
+    # SSRF guard: never allow cloud metadata or link-local targets, for any provider.
+    if _host_is_metadata_or_link_local(host):
+        raise AIConfigError("Metadata, link-local and private network hostnames are not allowed as a Base URL")
+    # Local/private targets are only for a local model server (Ollama or custom).
+    prov = (provider or "").strip().lower()
+    if prov not in LOCAL_PROVIDERS and _host_is_local_or_private(host):
+        raise AIConfigError("Localhost and private network Base URLs are only allowed for the ollama or custom provider")
+    if parsed.scheme == "http" and prov not in LOCAL_PROVIDERS and prov:
+        raise AIConfigError("Remote AI providers must use https://")
     return url
 
 
@@ -122,7 +166,7 @@ def create_config(
         name = provider.title()
     if len(name) > 120:
         raise AIConfigError("Name is too long")
-    base_url = validate_base_url(base_url)
+    base_url = validate_base_url(base_url, provider)
     model = (model or "").strip()
     if not model:
         raise AIConfigError("Model name is required")

@@ -603,3 +603,19 @@ class SyntheticTestSession(Base):
     synthetic_label = Column(String(80), default="SYNTHETIC TEST CONVERSATION")
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class SecurityEvent(Base):
+    """Security audit log: failed auth, blocked requests, rejected uploads, prompt-injection alerts."""
+    __tablename__ = "security_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    kind = Column(String(60), index=True, nullable=False)
+    severity = Column(String(20), default="info")
+    ip = Column(String(80), nullable=True)
+    method = Column(String(10), nullable=True)
+    path = Column(String(300), nullable=True)
+    status_code = Column(Integer, nullable=True)
+    actor = Column(String(120), nullable=True)
+    detail = Column(String(500), nullable=True)

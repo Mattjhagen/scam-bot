@@ -213,3 +213,12 @@ On a 1 GB machine also set `STT_PROVIDER=openai` (Groq Whisper free tier) and `T
 - Keep `API_KEY` long and random. The dashboard and all `/api/*` routes need it.
 - Redis is not published to the host in these compose files; keep it that way.
 - Only use numbers and channels you own. See the legal notes in the main README.
+
+
+## Security and backups
+
+- Run `sudo DOMAIN=$DOMAIN bash deploy/audit-server.sh` to inventory listening ports, firewall rules, Docker port mappings and SSH settings (read-only; secret values are hidden).
+- Follow the server firewall / SSH / backup runbook in [docs/SECURITY.md](../docs/SECURITY.md).
+- Back up: `BACKUP_PASSPHRASE='strong passphrase' bash deploy/backup.sh` (encrypted archive in `backups/`).
+- Test a restore into a scratch dir first: `RESTORE_CONFIRM=yes BACKUP_PASSPHRASE='...' DATA_DIR=/tmp/restore-test bash deploy/restore.sh backups/<file>.enc`.
+- Docker stacks now use a pinned private network; only Caddy publishes ports 80/443. The app trusts forwarded headers only from the pinned Caddy/cloudflared IP.

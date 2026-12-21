@@ -1,4 +1,26 @@
 {$DOMAIN} {
 	encode zstd gzip
-	reverse_proxy scam-bot:8000
+
+	# Security headers (the app also sets these; keep both so proxy-level responses are covered).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+
+	# Hard cap on request bodies (uploads are also capped in the app at 10 MB).
+	request_body {
+		max_size 12MB
+	}
+
+	# Only Caddy on this private network can reach the app container; port 8000 is not published.
+	reverse_proxy scam-bot:8000 {
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 60s
+		}
+	}
 }
