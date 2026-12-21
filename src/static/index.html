@@ -6,7 +6,12 @@
     <meta name="theme-color" content="#070b14">
     <title>ScamBot Console</title>
     <link rel="icon" type="image/svg+xml" href="/dashboard/favicon.svg">
-    <link rel="apple-touch-icon" href="/dashboard/favicon.svg">
+    <link rel="manifest" href="/dashboard/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/dashboard/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="ScamBot">
+    <meta name="mobile-web-app-capable" content="yes">
     <style>
         :root {
             --bg: #070b14;
@@ -231,6 +236,7 @@
         <div class="key-box">
             <input type="password" id="api-key" placeholder="API key (X-API-Key)" autocomplete="off">
             <button class="btn btn-sm" onclick="saveKey()">Save key</button>
+            <button class="btn btn-sm btn-ghost" id="alerts-btn" onclick="enableAlerts()" title="Browser notifications for new hits and conversations">Enable alerts</button>
         </div>
     </div>
 </header>
@@ -243,6 +249,12 @@
         <button class="tab" onclick="showTab('users', this)">Users</button>
         <button class="tab" onclick="showTab('scam-numbers', this)">Scam Numbers</button>
         <button class="tab" onclick="showTab('pools', this)">Pools</button>
+        <button class="tab" onclick="showTab('intel', this)">Intel</button>
+        <button class="tab" onclick="showTab('graph', this)">Graph</button>
+        <button class="tab" onclick="showTab('vault', this)">Evidence Vault</button>
+        <button class="tab" onclick="showTab('cases', this)">Cases</button>
+        <button class="tab" onclick="showTab('reports', this)">Reports</button>
+        <button class="tab" onclick="showTab('community', this)">Community</button>
         <button class="tab" onclick="showTab('export', this)">Export</button>
         <button class="tab" onclick="showTab('setup', this)">Setup</button>
         <button class="tab" onclick="showTab('report', this)">Report</button>
@@ -381,6 +393,144 @@
         </div>
     </div>
 
+    <!-- Intelligence -->
+    <div id="intel" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Intelligence Overview</h2><button class="btn btn-sm btn-ghost" onclick="loadIntel()">Refresh</button></div>
+            <div class="chips" id="intel-stats"><span class="chip">Loading...</span></div>
+            <p class="muted" style="margin-top:10px">Phone, domain and wallet data come from observed communications (verified observations) and optional provider lookups (third-party intelligence). Region is a numbering-plan hint, not a location. Missing data is shown as unavailable, never invented.</p>
+            <div class="row" style="margin-top:10px">
+                <button class="btn btn-sm btn-ghost" onclick="downloadFile('/api/intel/export.csv?kind=phones','packieai-phones.csv')">Phones CSV</button>
+                <button class="btn btn-sm btn-ghost" onclick="downloadFile('/api/intel/export.csv?kind=domains','packieai-domains.csv')">Domains CSV</button>
+                <button class="btn btn-sm btn-ghost" onclick="downloadFile('/api/intel/export.csv?kind=wallets','packieai-wallets.csv')">Wallets CSV</button>
+                <button class="btn btn-sm btn-ghost" onclick="downloadFile('/api/intel/export.csv?kind=evidence','packieai-evidence.csv')">Evidence CSV</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Phone Intelligence</h2>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="phone-q" placeholder="Search phone numbers" onkeydown="if(event.key==='Enter')loadPhones()">
+                <input class="search-box" id="phone-enrich" placeholder="+1 402 555 0123">
+                <button class="btn btn-sm" onclick="enrichPhone()">Enrich</button>
+                <button class="btn btn-sm btn-ghost" onclick="loadPhones()">Search</button>
+            </div>
+            <table><thead><tr><th>Number</th><th>Region hint</th><th>Carrier</th><th>Type</th><th>Conv.</th><th>Msgs</th><th>Reports</th><th>Last seen</th><th></th></tr></thead><tbody id="phones-body"><tr><td colspan="9" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+        <div class="card">
+            <h2>Domain &amp; URL Intelligence</h2>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="domain-q" placeholder="Search domains" onkeydown="if(event.key==='Enter')loadDomains()">
+                <input class="search-box" id="domain-enrich" placeholder="https://suspicious.example/login">
+                <button class="btn btn-sm" onclick="enrichDomain()">Inspect &amp; enrich</button>
+                <button class="btn btn-sm btn-ghost" onclick="loadDomains()">Search</button>
+            </div>
+            <p class="muted" style="margin-bottom:8px">Inspection is server-side only, blocks private addresses (SSRF guard), limits redirects and timeouts, and never runs downloads.</p>
+            <table><thead><tr><th>Domain</th><th>HTTP</th><th>IP</th><th>SSL issuer</th><th>Registrar</th><th>Risk flags</th><th>Looked up</th><th></th></tr></thead><tbody id="domains-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+        <div class="card">
+            <h2>Crypto Intelligence</h2>
+            <table><thead><tr><th>Network</th><th>Address</th><th>Explorer</th><th>Observations</th><th>TX hashes</th><th>First seen</th></tr></thead><tbody id="wallets-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody></table>
+            <p class="muted" style="margin-top:8px">Wallet associations are investigative leads only. A wallet does not prove ownership.</p>
+        </div>
+    </div>
+
+    <!-- Graph -->
+    <div id="graph" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Relationship Graph</h2><button class="btn btn-sm btn-ghost" onclick="loadGraph()">Refresh</button></div>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="graph-focus" placeholder="Focus on an indicator (optional)">
+                <button class="btn btn-sm" onclick="loadGraph(document.getElementById('graph-focus').value)">Show</button>
+            </div>
+            <p class="muted" style="margin-bottom:8px">Links show shared indicators or shared wording. They do not prove two communications come from the same person. Colors: phone, url, wallet, payment, handle, conversation, case, template. Click a node to inspect it.</p>
+            <div id="graph-canvas" style="overflow:auto;border:1px solid var(--border);border-radius:12px;min-height:260px"><div class="empty-state">Loading...</div></div>
+            <div id="graph-inspector" style="margin-top:12px"></div>
+        </div>
+    </div>
+
+    <!-- Evidence Vault -->
+    <div id="vault" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Evidence Vault</h2><button class="btn btn-sm btn-ghost" onclick="loadEvidence()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Original messages, files and tracking events are stored by SHA-256 and never overwritten. A hash shows integrity after collection; it does not prove authorship.</p>
+            <div class="form-row"><label>Add evidence manually: text content or a file (max 10 MB)</label>
+                <input id="ev-type" placeholder="Evidence type: text_message, image, attachment, url, other" value="text_message">
+                <textarea id="ev-text" placeholder="Original content (optional if you upload a file)"></textarea>
+                <input type="file" id="ev-file">
+                <input id="ev-case" placeholder="Case ID (optional)">
+                <button class="btn btn-sm" onclick="uploadEvidence()">Preserve evidence</button>
+            </div>
+            <div class="row" style="margin:8px 0">
+                <input class="search-box" id="ev-q" placeholder="Search evidence" onkeydown="if(event.key==='Enter')loadEvidence()">
+                <input class="search-box" id="ev-case-filter" placeholder="Filter by case ID">
+                <button class="btn btn-sm btn-ghost" onclick="loadEvidence()">Search</button>
+                <button class="btn btn-sm btn-ghost" onclick="exportEvidence()">Export ZIP with manifest</button>
+            </div>
+            <table><thead><tr><th>Evidence ID</th><th>Type</th><th>Status</th><th>Source</th><th>Collected</th><th>SHA-256</th><th>Case</th><th></th></tr></thead><tbody id="evidence-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody></table>
+            <div id="evidence-detail" style="margin-top:12px"></div>
+        </div>
+    </div>
+
+    <!-- Cases -->
+    <div id="cases" class="tab-content">
+        <div class="card">
+            <h2>New Investigation Case</h2>
+            <div class="form-row">
+                <input id="case-title" placeholder="Case title (required)">
+                <textarea id="case-desc" placeholder="Description of the suspected scam"></textarea>
+                <div class="row">
+                    <select id="case-priority"><option value="normal">Normal priority</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select>
+                    <button class="btn" onclick="createCase()">Create case</button>
+                </div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="spread"><h2>Cases</h2><button class="btn btn-sm btn-ghost" onclick="loadCases()">Refresh</button></div>
+            <table><thead><tr><th>Case</th><th>Title</th><th>Status</th><th>Priority</th><th>Conv.</th><th>Evidence</th><th>Updated</th><th></th></tr></thead><tbody id="cases-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+        <div class="card" id="case-detail-card" style="display:none">
+            <div class="spread"><h2 id="case-detail-title">Case</h2><button class="btn btn-sm btn-ghost" onclick="document.getElementById('case-detail-card').style.display='none'">Close</button></div>
+            <div id="case-detail"></div>
+        </div>
+    </div>
+
+    <!-- Reports -->
+    <div id="reports" class="tab-content">
+        <div class="card">
+            <div class="spread"><h2>Report Center</h2><button class="btn btn-sm btn-ghost" onclick="loadReports()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:8px">Reports are generated for human review. PackieAI never sends reports automatically and does not claim a report was submitted unless you log it yourself.</p>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="report-case-id" placeholder="Case ID">
+                <button class="btn btn-sm" onclick="generateReport()">Generate PDF report</button>
+            </div>
+            <table><thead><tr><th>Generated</th><th>Case</th><th>File</th><th>SHA-256</th><th>Submitted</th><th></th></tr></thead><tbody id="reports-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+        <div class="card"><h2>Reporting destinations</h2><div id="report-destinations"><div class="empty-state">Loading...</div></div></div>
+    </div>
+
+    <!-- Community -->
+    <div id="community" class="tab-content">
+        <div class="card">
+            <h2>Submit a Community Indicator</h2>
+            <p class="muted" style="margin-bottom:8px">Voluntary submissions are clearly marked as unverified reports, never as confirmed facts. Do not include victim personal information or private messages.</p>
+            <div class="form-row">
+                <select id="comm-type"><option value="phone">Phone number</option><option value="domain">Domain</option><option value="url">URL</option><option value="wallet">Wallet address</option><option value="email">Email</option><option value="handle">Messaging handle</option><option value="template">Scam message template</option></select>
+                <input id="comm-value" placeholder="Indicator value">
+                <textarea id="comm-note" placeholder="Short note (optional, no victim personal data)"></textarea>
+                <button class="btn btn-sm" onclick="submitCommunity()">Submit report</button>
+            </div>
+        </div>
+        <div class="card">
+            <div class="spread"><h2>Shared Indicators</h2><button class="btn btn-sm btn-ghost" onclick="loadCommunity()">Refresh</button></div>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="comm-q" placeholder="Search shared indicators" onkeydown="if(event.key==='Enter')loadCommunity()">
+                <select id="comm-filter"><option value="">All types</option><option value="phone">Phone</option><option value="domain">Domain</option><option value="url">URL</option><option value="wallet">Wallet</option><option value="email">Email</option><option value="handle">Handle</option><option value="template">Template</option></select>
+                <button class="btn btn-sm btn-ghost" onclick="loadCommunity()">Search</button>
+            </div>
+            <table><thead><tr><th>Type</th><th>Value</th><th>Reports</th><th>Confidence</th><th>Status</th><th>Last update</th><th>Moderation</th></tr></thead><tbody id="community-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
+    </div>
+
     <!-- Setup -->
     <div id="setup" class="tab-content">
         <div class="card">
@@ -465,6 +615,81 @@ function saveKey() {
     localStorage.setItem('scambot_api_key', state.apiKey);
     showToast('API key saved');
     loadOverview();
+    if (typeof startAlertPolling === 'function') startAlertPolling(true);
+}
+
+// --- PWA alerts: notify on new tracked-link hits and new conversations ---
+const alerts = { timer: null };
+
+function alertsSupported() { return 'Notification' in window; }
+
+function updateAlertsButton() {
+    const btn = document.getElementById('alerts-btn');
+    if (!btn) return;
+    if (!alertsSupported()) { btn.textContent = 'Alerts not supported'; btn.disabled = true; return; }
+    if (Notification.permission === 'granted') btn.textContent = 'Alerts on';
+    else if (Notification.permission === 'denied') btn.textContent = 'Alerts blocked';
+    else btn.textContent = 'Enable alerts';
+}
+
+async function enableAlerts() {
+    if (!alertsSupported()) { showToast('This browser does not support notifications', 'error'); return; }
+    if (Notification.permission === 'default') await Notification.requestPermission();
+    updateAlertsButton();
+    if (Notification.permission === 'granted') {
+        showToast('Alerts on for new hits and conversations');
+        startAlertPolling(true);
+    } else if (Notification.permission === 'denied') {
+        showToast('Notifications are blocked in your browser settings', 'error');
+    } else {
+        showToast('Notifications were not allowed', 'error');
+    }
+}
+
+async function showAlert(title, body, tag) {
+    try {
+        if (!alertsSupported() || Notification.permission !== 'granted') return;
+        const options = { body: body, icon: '/dashboard/icon-192.png', badge: '/dashboard/icon-192.png', tag: tag || (title + '|' + body), renotify: true };
+        if ('serviceWorker' in navigator) {
+            const reg = await navigator.serviceWorker.getRegistration('/dashboard/');
+            if (reg && reg.showNotification) { await reg.showNotification(title, options); return; }
+        }
+        new Notification(title, options);
+    } catch (e) {}
+}
+
+async function pollAlerts() {
+    if (!state.apiKey || !alertsSupported() || Notification.permission !== 'granted') return;
+    try {
+        const stats = await api('/api/stats');
+        const snap = {
+            hits: stats.tracked_hits || 0,
+            conversations: stats.conversations || 0,
+            scams: stats.scam_conversations || 0,
+        };
+        const key = 'scambot_alert_snapshot';
+        let prev = null;
+        try { prev = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
+        if (prev) {
+            const newHits = snap.hits - (prev.hits || 0);
+            const newConvs = snap.conversations - (prev.conversations || 0);
+            const newScams = snap.scams - (prev.scams || 0);
+            if (newHits > 0) {
+                await showAlert('New tracked link hit', newHits + ' new open' + (newHits > 1 ? 's' : '') + ' on your photo links.', 'hits');
+            }
+            if (newConvs > 0) {
+                await showAlert(newScams > 0 ? 'New scam conversation' : 'New conversation', newConvs + ' new conversation' + (newConvs > 1 ? 's' : '') + ' in the honeypot inbox.', 'convs');
+            }
+        }
+        localStorage.setItem(key, JSON.stringify(snap));
+    } catch (e) {}
+}
+
+function startAlertPolling(reset) {
+    if (reset) { localStorage.removeItem('scambot_alert_snapshot'); }
+    if (alerts.timer) clearInterval(alerts.timer);
+    pollAlerts();
+    alerts.timer = setInterval(pollAlerts, 15000);
 }
 
 async function api(path, options) {
@@ -516,6 +741,12 @@ function showTab(name, el) {
     if (name === 'users') loadUsers();
     if (name === 'scam-numbers') loadScamNumbers();
     if (name === 'pools') loadPools();
+    if (name === 'intel') loadIntel();
+    if (name === 'graph') loadGraph();
+    if (name === 'vault') loadEvidence();
+    if (name === 'cases') loadCases();
+    if (name === 'reports') loadReports();
+    if (name === 'community') loadCommunity();
     if (name === 'export') loadConversations(true);
     if (name === 'setup') loadIntegrations();
 }
@@ -921,10 +1152,422 @@ async function submitReport() {
     } catch (err) { showToast(err.message, 'error'); }
 }
 
+// --- Intelligence platform ---
+function riskSummary(risk) {
+    if (!risk) return '<span class="muted">no lookup</span>';
+    const parts = [];
+    if (risk.virustotal && risk.virustotal.available) parts.push('VT malicious: ' + (risk.virustotal.malicious || 0));
+    if (risk.urlhaus && risk.urlhaus.available) parts.push('URLhaus: ' + (risk.urlhaus.listed ? 'listed' : 'not listed'));
+    if (risk.urlscan && risk.urlscan.available) parts.push('urlscan results: ' + (risk.urlscan.result_count || 0));
+    const missing = ['virustotal', 'urlhaus', 'urlscan'].filter(k => risk[k] && !risk[k].available);
+    let html = parts.length ? esc(parts.join(' | ')) : '<span class="muted">providers unavailable</span>';
+    if (missing.length) html += '<div class="muted">not configured: ' + esc(missing.join(', ')) + '</div>';
+    return html;
+}
+
+async function loadIntel() {
+    loadPhones(); loadDomains(); loadWallets();
+    try {
+        const o = await api('/api/intel/overview');
+        document.getElementById('intel-stats').innerHTML = [
+            ['Phone numbers', o.phone_numbers], ['Domains', o.domains], ['Wallet addresses', o.wallet_addresses],
+            ['Tracked-link events', o.tracked_link_events], ['Evidence records', o.evidence_records],
+            ['Cases', o.cases], ['Community indicators', o.community_indicators],
+        ].map(x => '<span class="chip">' + esc(x[0]) + ': <b>' + esc(String(x[1])) + '</b></span>').join('');
+    } catch (err) { document.getElementById('intel-stats').innerHTML = '<span class="chip">' + esc(err.message) + '</span>'; }
+}
+
+async function loadPhones() {
+    const tbody = document.getElementById('phones-body');
+    try {
+        const q = (document.getElementById('phone-q').value || '').trim();
+        const data = await api('/api/intel/phones?limit=200' + (q ? '&q=' + encodeURIComponent(q) : ''));
+        tbody.innerHTML = data.items.length ? data.items.map(p => '<tr>' +
+            '<td>' + esc(p.e164 || p.phone_number) + '</td>' +
+            '<td>' + esc(p.country_code ? ('+' + p.country_code + ' ' + (p.region_hint || 'hint n/a')) : '-') + '</td>' +
+            '<td>' + esc(p.carrier || 'unavailable') + (p.provider ? '<div class="muted">' + esc(p.provider) + ' ' + esc(fmtDate(p.looked_up_at)) + '</div>' : '') + '</td>' +
+            '<td>' + esc(p.number_type || 'unknown') + '</td>' +
+            '<td>' + p.conversation_count + '</td><td>' + p.message_count + '</td><td>' + p.report_count + '</td>' +
+            '<td>' + esc(fmtDate(p.last_seen)) + '</td>' +
+            '<td><button class="btn btn-sm btn-ghost" onclick="enrichPhone(' + JSON.stringify(p.e164 || p.phone_number).replace(/"/g, '&quot;') + ')">Enrich</button></td></tr>').join('')
+            : '<tr><td colspan="9" class="empty-state">No phone indicators yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="9" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function enrichPhone(phone) {
+    const value = typeof phone === 'string' ? phone : document.getElementById('phone-enrich').value.trim();
+    if (!value) { showToast('Enter a phone number', 'error'); return; }
+    try {
+        const data = await api('/api/intel/phone/enrich', { method: 'POST', body: JSON.stringify({ phone: value }) });
+        showToast(data.lookup && data.lookup.available ? 'Carrier lookup saved' : 'Saved. Lookup unavailable: ' + ((data.lookup && data.lookup.reason) || 'not configured'));
+        loadPhones();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadDomains() {
+    const tbody = document.getElementById('domains-body');
+    try {
+        const q = (document.getElementById('domain-q').value || '').trim();
+        const data = await api('/api/intel/domains?limit=200' + (q ? '&q=' + encodeURIComponent(q) : ''));
+        tbody.innerHTML = data.items.length ? data.items.map(d => '<tr>' +
+            '<td>' + esc(d.domain) + (d.original_url_sample ? '<div class="muted">' + esc(d.original_url_sample.slice(0, 70)) + '</div>' : '') + '</td>' +
+            '<td>' + esc(d.http_status || '-') + '</td><td>' + esc(d.ip_address || 'unavailable') + '</td>' +
+            '<td>' + esc(d.ssl_issuer || 'unavailable') + (d.ssl_expires ? '<div class="muted">expires ' + esc(d.ssl_expires) + '</div>' : '') + '</td>' +
+            '<td>' + esc(d.registrar || 'unavailable') + '</td>' +
+            '<td>' + riskSummary(d.risk_indicators) + '</td>' +
+            '<td>' + esc(fmtDate(d.last_lookup_at)) + '</td>' +
+            '<td><button class="btn btn-sm btn-ghost" onclick="enrichDomain(' + JSON.stringify(d.original_url_sample || ('http://' + d.domain)).replace(/"/g, '&quot;') + ')">Inspect</button></td></tr>').join('')
+            : '<tr><td colspan="8" class="empty-state">No domain indicators yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function enrichDomain(url) {
+    const value = typeof url === 'string' ? url : document.getElementById('domain-enrich').value.trim();
+    if (!value) { showToast('Enter a URL', 'error'); return; }
+    try {
+        const data = await api('/api/intel/domain/enrich', { method: 'POST', body: JSON.stringify({ url: value }) });
+        const note = (data.inspection && data.inspection.note) ? data.inspection.note : 'Inspection complete';
+        showToast('Saved: ' + note);
+        loadDomains();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadWallets() {
+    const tbody = document.getElementById('wallets-body');
+    try {
+        const data = await api('/api/intel/wallets?limit=200');
+        tbody.innerHTML = data.items.length ? data.items.map(w => '<tr>' +
+            '<td><span class="badge badge-ch">' + esc(w.network) + '</span></td>' +
+            '<td><code>' + esc(w.address) + '</code></td>' +
+            '<td>' + (w.explorer_url ? '<a href="' + esc(w.explorer_url) + '" target="_blank" rel="noopener noreferrer">explorer</a>' : '-') + '</td>' +
+            '<td>' + w.observation_count + '</td><td>' + (w.transaction_hashes || []).length + '</td>' +
+            '<td>' + esc(fmtDate(w.first_seen)) + '</td></tr>').join('')
+            : '<tr><td colspan="6" class="empty-state">No wallet indicators yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="6" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+// --- Relationship graph ---
+const GRAPH_COLORS = { phone: '#22d3ee', url: '#f472b6', wallet: '#f59e0b', payment: '#a78bfa', handle: '#34d399', email: '#fb7185', conversation: '#6366f1', case: '#f43f5e', template: '#94a3b8' };
+const GRAPH_RADIUS = { phone: 9, url: 8, wallet: 10, payment: 8, handle: 8, email: 8, conversation: 13, case: 15, template: 7 };
+
+async function loadGraph(focus) {
+    const canvas = document.getElementById('graph-canvas');
+    try {
+        const data = await api('/api/graph?limit=250' + (focus ? '&indicator=' + encodeURIComponent(focus) : ''));
+        window._graph = data;
+        document.getElementById('graph-inspector').innerHTML = '<div class="muted">' + esc(data.disclaimer) + '</div>';
+        if (!data.nodes.length) { canvas.innerHTML = '<div class="empty-state">No indicators to show yet.</div>'; return; }
+        const W = 900, H = 560;
+        const n = data.nodes.length;
+        const pos = {};
+        data.nodes.forEach((node, i) => {
+            const angle = (2 * Math.PI * i) / n;
+            const ring = node.type === 'conversation' ? 0.45 : (node.type === 'case' || node.type === 'template' ? 0.25 : 0.8);
+            pos[node.id] = { x: W / 2 + Math.cos(angle) * W * 0.42 * ring, y: H / 2 + Math.sin(angle) * (node.type === 'conversation' ? H * 0.6 : H * 0.44) * ring };
+        });
+        const edgeColor = (e) => e.relationship === 'observed_in' ? 'rgba(148,163,184,0.35)' : (e.relationship === 'co_observed' ? 'rgba(244,114,182,0.45)' : (e.relationship === 'similar_template' ? 'rgba(148,163,184,0.25)' : 'rgba(244,63,94,0.45)'));
+        let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;min-width:700px;height:auto;display:block">';
+        data.edges.forEach(e => {
+            const a = pos[e.source], b = pos[e.target];
+            if (!a || !b) return;
+            svg += '<line x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '" stroke="' + edgeColor(e) + '" stroke-width="1.2"><title>' + esc(e.relationship + ' - ' + e.confidence_label) + '</title></line>';
+        });
+        data.nodes.forEach(node => {
+            const p = pos[node.id];
+            const r = GRAPH_RADIUS[node.type] || 8;
+            svg += '<g style="cursor:pointer" onclick="selectGraphNode(decodeURIComponent(\'' + encodeURIComponent(node.id) + '\'))">' +
+                '<circle cx="' + p.x + '" cy="' + p.y + '" r="' + r + '" fill="' + (GRAPH_COLORS[node.type] || '#94a3b8') + '" fill-opacity="0.85" stroke="#070b14" stroke-width="2"><title>' + esc(node.type + ': ' + node.value) + '</title></circle>' +
+                (node.type === 'conversation' || node.type === 'case' ? '<text x="' + (p.x + r + 3) + '" y="' + (p.y + 3) + '" fill="#cbd5e1" font-size="9">' + esc(String(node.value).slice(0, 18)) + '</text>' : '') + '</g>';
+        });
+        svg += '</svg>';
+        canvas.innerHTML = svg;
+    } catch (err) { canvas.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>'; }
+}
+
+function selectGraphNode(id) {
+    const g = window._graph;
+    if (!g) return;
+    const node = g.nodes.find(x => x.id === id);
+    if (!node) return;
+    const edges = g.edges.filter(e => e.source === id || e.target === id);
+    document.getElementById('graph-inspector').innerHTML = '<h3>Node details</h3>' +
+        '<div class="chips"><span class="chip">Type: <b>' + esc(node.type) + '</b></span><span class="chip">Value: <b>' + esc(node.value) + '</b></span>' +
+        '<span class="chip">Observations: <b>' + node.observations + '</b></span><span class="chip">Conversations: <b>' + (node.conversations || []).map(x => '#' + x).join(', ') + '</b></span>' +
+        '<span class="chip">Cases: <b>' + ((node.cases || []).length ? node.cases.join(', ') : 'none') + '</b></span>' +
+        '<span class="chip">First seen: <b>' + esc(fmtDate(node.first_seen)) + '</b></span><span class="chip">Last seen: <b>' + esc(fmtDate(node.last_seen)) + '</b></span></div>' +
+        (edges.length ? '<table><thead><tr><th>Other node</th><th>Relationship</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>' + edges.map(e => {
+            const other = e.source === id ? e.target : e.source;
+            return '<tr><td>' + esc(other) + '</td><td>' + esc(e.relationship) + '</td><td>' + esc(e.confidence_label) + '</td><td>' + esc((e.evidence || []).join(', ')) + '</td></tr>';
+        }).join('') + '</tbody></table>' : '<div class="muted">No links for this node.</div>');
+}
+
+// --- Evidence Vault ---
+async function loadEvidence() {
+    const tbody = document.getElementById('evidence-body');
+    try {
+        const q = (document.getElementById('ev-q').value || '').trim();
+        const caseId = (document.getElementById('ev-case-filter').value || '').trim();
+        let url = '/api/evidence?limit=100';
+        if (q) url += '&q=' + encodeURIComponent(q);
+        if (caseId) url += '&case_id=' + encodeURIComponent(caseId);
+        const data = await api(url);
+        tbody.innerHTML = data.items.length ? data.items.map(e => '<tr>' +
+            '<td><code>' + esc(e.evidence_uid) + '</code></td><td>' + esc(e.evidence_type) + '</td>' +
+            '<td>' + esc(e.verification_status) + '</td><td>' + esc(e.source) + '</td>' +
+            '<td>' + esc(fmtDate(e.collected_at)) + '</td><td><code title="' + esc(e.sha256 || '') + '">' + esc((e.sha256 || 'none').slice(0, 16)) + '...</code></td>' +
+            '<td>' + (e.case_id || '-') + '</td>' +
+            '<td><button class="btn btn-sm btn-ghost" onclick="viewEvidence(' + e.id + ')">Inspect</button> ' +
+            '<button class="btn btn-sm btn-ghost" onclick="verifyEvidence(' + e.id + ')">Verify</button> ' +
+            '<button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/evidence/' + e.id + '/download\',\'' + esc(e.evidence_uid) + '\')">Download</button></td></tr>').join('')
+            : '<tr><td colspan="8" class="empty-state">No evidence records yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function viewEvidence(id) {
+    try {
+        const [e, h] = await Promise.all([api('/api/evidence/' + id), api('/api/evidence/' + id + '/history')]);
+        document.getElementById('evidence-detail').innerHTML = '<h3>' + esc(e.evidence_uid) + ' - ' + esc(e.evidence_type) + '</h3>' +
+            '<div class="chips"><span class="chip">Collected: <b>' + esc(fmtDate(e.collected_at)) + '</b></span><span class="chip">Original time: <b>' + esc(fmtDate(e.original_timestamp)) + '</b></span>' +
+            '<span class="chip">Status: <b>' + esc(e.verification_status) + '</b></span><span class="chip">SHA-256: <b>' + esc(e.sha256 || 'none') + '</b></span>' +
+            '<span class="chip">Case: <b>' + esc(String(e.case_id || 'none')) + '</b></span><span class="chip">Phone: <b>' + esc(e.phone || 'none') + '</b></span>' +
+            '<span class="chip">URL: <b>' + esc(e.url || 'none') + '</b></span><span class="chip">Wallet: <b>' + esc(e.wallet || 'none') + '</b></span></div>' +
+            (e.content_text ? '<div class="form-row"><label>Original content</label><textarea readonly>' + esc(e.content_text) + '</textarea></div>' : '') +
+            (e.ai_analysis ? '<p class="muted">AI-GENERATED ASSESSMENT (needs human verification): ' + esc(e.ai_analysis) + '</p>' : '') +
+            '<h3>Chain of custody</h3>' + (h.chain_of_custody.length ? '<table><thead><tr><th>Time</th><th>Event</th><th>Description</th><th>Actor</th></tr></thead><tbody>' +
+                h.chain_of_custody.map(c => '<tr><td>' + esc(fmtDate(c.created_at)) + '</td><td>' + esc(c.event_type) + '</td><td>' + esc(c.description || '') + '</td><td>' + esc(c.actor || '') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No custody events.</div>') +
+            '<h3>Access log</h3>' + (h.access_log.length ? '<table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Detail</th></tr></thead><tbody>' +
+                h.access_log.map(a => '<tr><td>' + esc(fmtDate(a.created_at)) + '</td><td>' + esc(a.action) + '</td><td>' + esc(a.actor || '') + '</td><td>' + esc(a.detail || '') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No access events.</div>');
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function verifyEvidence(id) {
+    try {
+        const r = await api('/api/evidence/' + id + '/verify', { method: 'POST' });
+        showToast(r.verified ? 'SHA-256 verified: file is unchanged' : 'HASH MISMATCH: stored file changed', r.verified ? 'info' : 'error');
+        loadEvidence();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function uploadEvidence() {
+    const fileInput = document.getElementById('ev-file');
+    const text = document.getElementById('ev-text').value;
+    const form = new FormData();
+    form.append('evidence_type', (document.getElementById('ev-type').value || 'other').trim());
+    form.append('source', 'manual');
+    if (text) form.append('content_text', text);
+    if (fileInput.files[0]) form.append('file', fileInput.files[0]);
+    const caseId = document.getElementById('ev-case').value.trim();
+    if (caseId) form.append('case_id', caseId);
+    try {
+        const headers = {};
+        if (state.apiKey) headers['X-API-Key'] = state.apiKey;
+        const res = await fetch('/api/evidence', { method: 'POST', headers, body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Upload failed');
+        showToast('Evidence preserved: ' + data.evidence_uid);
+        document.getElementById('ev-text').value = '';
+        fileInput.value = '';
+        loadEvidence();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function exportEvidence() {
+    const caseId = (document.getElementById('ev-case-filter').value || '').trim();
+    const body = caseId ? { case_id: parseInt(caseId, 10) } : {};
+    if (!caseId) {
+        const data = await api('/api/evidence?limit=500');
+        body.evidence_ids = data.items.map(e => e.id);
+        if (!body.evidence_ids.length) { showToast('No evidence to export', 'error'); return; }
+    }
+    try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (state.apiKey) headers['X-API-Key'] = state.apiKey;
+        const res = await fetch('/api/evidence/export', { method: 'POST', headers, body: JSON.stringify(body) });
+        if (!res.ok) { const d = await res.json(); throw new Error(d.detail || 'Export failed'); }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'packieai-evidence-bundle.zip';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        showToast('Evidence bundle exported with manifest.json');
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Cases ---
+async function loadCases() {
+    const tbody = document.getElementById('cases-body');
+    try {
+        const data = await api('/api/cases?limit=200');
+        tbody.innerHTML = data.items.length ? data.items.map(c => '<tr>' +
+            '<td><code>' + esc(c.case_number) + '</code></td><td>' + esc(c.title) + '</td>' +
+            '<td><span class="badge badge-ch">' + esc(c.status) + '</span></td><td>' + esc(c.priority) + '</td>' +
+            '<td>' + c.conversation_count + '</td><td>' + c.evidence_count + '</td><td>' + esc(fmtDate(c.updated_at)) + '</td>' +
+            '<td><button class="btn btn-sm" onclick="openCase(' + c.id + ')">Open</button></td></tr>').join('')
+            : '<tr><td colspan="8" class="empty-state">No cases yet. Create one above.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function createCase() {
+    const title = document.getElementById('case-title').value.trim();
+    if (!title) { showToast('Case title is required', 'error'); return; }
+    try {
+        const c = await api('/api/cases', { method: 'POST', body: JSON.stringify({ title, description: document.getElementById('case-desc').value || undefined, priority: document.getElementById('case-priority').value }) });
+        showToast('Case created: ' + c.case_number);
+        document.getElementById('case-title').value = ''; document.getElementById('case-desc').value = '';
+        loadCases(); openCase(c.id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function openCase(caseId) {
+    try {
+        const c = await api('/api/cases/' + caseId);
+        window._openCase = c;
+        document.getElementById('case-detail-card').style.display = 'block';
+        document.getElementById('case-detail-title').textContent = c.case_number + ': ' + c.title;
+        const statusOpts = ['new', 'reviewing', 'active', 'awaiting_evidence', 'ready_for_reporting', 'reported', 'closed'];
+        document.getElementById('case-detail').innerHTML =
+            '<div class="chips"><span class="chip">Status: <b>' + esc(c.status) + '</b></span><span class="chip">Priority: <b>' + esc(c.priority) + '</b></span>' +
+            '<span class="chip">Opened: <b>' + esc(fmtDate(c.opened_at)) + '</b></span><span class="chip">Reported to: <b>' + esc(c.reported_to || 'not reported') + '</b></span></div>' +
+            '<p style="margin:8px 0">' + esc(c.description || 'No description.') + '</p>' +
+            '<div class="row" style="margin:8px 0">' +
+            '<select id="case-status">' + statusOpts.map(s => '<option value="' + s + '"' + (s === c.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>' +
+            '<button class="btn btn-sm btn-ghost" onclick="setCaseStatus(' + c.id + ')">Update status</button>' +
+            '<button class="btn btn-sm" onclick="generateCaseReport(' + c.id + ')">Generate PDF report</button>' +
+            '<button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/cases/' + c.id + '/export\',\'' + esc(c.case_number) + '-case-export.zip\')">Export complete case</button></div>' +
+            '<h3>Conversations</h3>' + (c.conversations.length ? '<table><thead><tr><th>ID</th><th>Channel</th><th>Handle</th><th>Messages</th><th>Scam type</th></tr></thead><tbody>' +
+                c.conversations.map(x => '<tr><td>' + x.id + '</td><td>' + esc(x.channel) + '</td><td>' + esc(x.peer_handle) + '</td><td>' + x.message_count + '</td><td>' + esc(x.scam_type || '-') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No conversations linked yet.</div>') +
+            '<div class="row" style="margin:8px 0"><input class="search-box" id="case-conv-id" placeholder="Conversation ID"><button class="btn btn-sm btn-ghost" onclick="addCaseConversation(' + c.id + ')">Attach conversation</button></div>' +
+            '<h3>Investigation notes</h3>' + (c.notes.length ? '<ul style="margin:0 0 8px 18px;font-size:13px">' + c.notes.map(n => '<li>' + esc(fmtDate(n.created_at)) + ' - ' + esc(n.text) + '</li>').join('') + '</ul>' : '<div class="muted">No notes.</div>') +
+            '<div class="row" style="margin:8px 0"><input class="search-box" id="case-note-text" placeholder="Add an investigation note"><button class="btn btn-sm btn-ghost" onclick="addCaseNote(' + c.id + ')">Add note</button></div>' +
+            '<h3>Evidence (' + c.evidence.length + ')</h3>' + (c.evidence.length ? '<table><thead><tr><th>Evidence ID</th><th>Type</th><th>Status</th><th>Collected</th><th>SHA-256</th></tr></thead><tbody>' +
+                c.evidence.map(e => '<tr><td><code>' + esc(e.evidence_uid) + '</code></td><td>' + esc(e.evidence_type) + '</td><td>' + esc(e.verification_status) + '</td><td>' + esc(fmtDate(e.collected_at)) + '</td><td><code>' + esc((e.sha256 || 'none').slice(0, 20)) + '...</code></td></tr>').join('') + '</tbody></table>' : '<div class="muted">No evidence attached.</div>') +
+            '<h3>Timeline (' + c.timeline.length + ' events)</h3>' + (c.timeline.length ? '<table><thead><tr><th>When</th><th>Event</th><th>Classification</th><th>Detail</th></tr></thead><tbody>' +
+                c.timeline.slice(-80).map(t => '<tr><td>' + esc(fmtDate(t.at)) + '</td><td>' + esc(t.title) + '</td><td>' + esc(t.classification) + '</td><td>' + esc((t.text || '').slice(0, 140)) + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No timeline events.</div>') +
+            '<h3>Reporting activity</h3>' + (c.reports.length ? '<table><thead><tr><th>Generated</th><th>File</th><th>SHA-256</th><th>Submitted to</th></tr></thead><tbody>' +
+                c.reports.map(r => '<tr><td>' + esc(fmtDate(r.generated_at)) + '</td><td>' + esc(r.filename) + '</td><td><code>' + esc((r.sha256 || '').slice(0, 20)) + '...</code></td><td>' + esc(r.submitted_to || 'not submitted') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No reports generated yet.</div>') +
+            '<div class="row" style="margin:8px 0"><input class="search-box" id="case-submitted" placeholder="Log submission manually, e.g. IC3 complaint 123"><button class="btn btn-sm btn-ghost" onclick="logCaseSubmission(' + c.id + ')">Log submission (I sent it)</button></div>';
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function setCaseStatus(id) {
+    try {
+        await api('/api/cases/' + id, { method: 'PATCH', body: JSON.stringify({ status: document.getElementById('case-status').value }) });
+        showToast('Status updated'); loadCases(); openCase(id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function addCaseConversation(id) {
+    const cid = parseInt(document.getElementById('case-conv-id').value, 10);
+    if (!cid) { showToast('Enter a conversation ID', 'error'); return; }
+    try {
+        await api('/api/cases/' + id + '/conversations', { method: 'POST', body: JSON.stringify({ conversation_id: cid }) });
+        showToast('Conversation linked; evidence attached to case'); loadCases(); openCase(id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function addCaseNote(id) {
+    const text = document.getElementById('case-note-text').value.trim();
+    if (!text) { showToast('Enter note text', 'error'); return; }
+    try {
+        await api('/api/cases/' + id + '/notes', { method: 'POST', body: JSON.stringify({ text }) });
+        showToast('Note added'); openCase(id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function generateCaseReport(id) {
+    try {
+        const r = await api('/api/cases/' + id + '/report', { method: 'POST' });
+        showToast('Report generated: ' + r.filename + '. Nothing was submitted.');
+        openCase(id); loadReports();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function logCaseSubmission(id) {
+    const target = document.getElementById('case-submitted').value.trim();
+    if (!target) { showToast('Enter where you submitted the report', 'error'); return; }
+    try {
+        await api('/api/cases/' + id + '/reporting-log', { method: 'POST', body: JSON.stringify({ submitted_to: target }) });
+        showToast('Submission logged'); loadCases(); openCase(id);
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Reports ---
+async function loadReports() {
+    const tbody = document.getElementById('reports-body');
+    try {
+        const data = await api('/api/reports');
+        tbody.innerHTML = data.items.length ? data.items.map(r => '<tr>' +
+            '<td>' + esc(fmtDate(r.generated_at)) + '</td><td>#' + r.case_id + '</td><td>' + esc(r.filename) + '</td>' +
+            '<td><code title="' + esc(r.sha256 || '') + '">' + esc((r.sha256 || '').slice(0, 16)) + '...</code></td>' +
+            '<td>' + esc(r.submitted_to || 'not submitted') + '</td>' +
+            '<td><button class="btn btn-sm btn-ghost" onclick="downloadFile(\'/api/reports/' + r.id + '/download\',\'' + esc(r.filename) + '\')">Download PDF</button></td></tr>').join('')
+            : '<tr><td colspan="6" class="empty-state">No reports generated yet. Create one from a case.</td></tr>';
+        document.getElementById('report-destinations').innerHTML = (data.destinations || []).map(d =>
+            '<div class="integration"><div><b>' + (d.url ? '<a href="' + esc(d.url) + '" target="_blank" rel="noopener noreferrer">' + esc(d.name) + '</a>' : esc(d.name)) + '</b><div class="muted">' + esc(d.use_for) + '</div></div></div>').join('') +
+            '<p class="muted" style="margin-top:8px">PackieAI does not contact authorities or submit reports. Use these destinations yourself after human review.</p>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="6" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function generateReport() {
+    const id = parseInt(document.getElementById('report-case-id').value, 10);
+    if (!id) { showToast('Enter a case ID', 'error'); return; }
+    try {
+        const r = await api('/api/cases/' + id + '/report', { method: 'POST' });
+        showToast('Report generated: ' + r.filename); loadReports();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- Community ---
+async function loadCommunity() {
+    const tbody = document.getElementById('community-body');
+    try {
+        const q = (document.getElementById('comm-q').value || '').trim();
+        const type = document.getElementById('comm-filter').value;
+        let url = '/api/community?limit=200';
+        if (q) url += '&q=' + encodeURIComponent(q);
+        if (type) url += '&indicator_type=' + encodeURIComponent(type);
+        const data = await api(url);
+        tbody.innerHTML = data.items.length ? data.items.map(c => '<tr>' +
+            '<td><span class="badge badge-ch">' + esc(c.indicator_type) + '</span></td>' +
+            '<td><code>' + esc(c.normalized_value || c.value) + '</code>' + (c.note ? '<div class="muted">' + esc(c.note) + '</div>' : '') + '</td>' +
+            '<td>' + c.report_count + '</td><td>' + Math.round((c.confidence || 0) * 100) + '%</td>' +
+            '<td>' + esc(c.status) + '</td><td>' + esc(fmtDate(c.updated_at)) + '</td>' +
+            '<td><button class="btn btn-sm btn-ghost" onclick="moderateCommunity(' + c.id + ',\'confirmed\')">Confirm</button> ' +
+            '<button class="btn btn-sm btn-ghost" onclick="moderateCommunity(' + c.id + ',\'rejected\')">Reject</button> ' +
+            '<button class="btn btn-sm btn-danger" onclick="moderateCommunity(' + c.id + ',\'removed\')">Remove</button></td></tr>').join('')
+            : '<tr><td colspan="7" class="empty-state">No community reports yet.</td></tr>';
+    } catch (err) { tbody.innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>'; }
+}
+
+async function submitCommunity() {
+    const value = document.getElementById('comm-value').value.trim();
+    if (!value) { showToast('Indicator value is required', 'error'); return; }
+    try {
+        const r = await api('/api/community/submit', { method: 'POST', body: JSON.stringify({ indicator_type: document.getElementById('comm-type').value, value, note: document.getElementById('comm-note').value || undefined }) });
+        showToast(r.duplicate ? 'Duplicate report counted. Report count: ' + r.report_count : 'Report submitted (unverified)');
+        document.getElementById('comm-value').value = ''; document.getElementById('comm-note').value = '';
+        loadCommunity();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function moderateCommunity(id, status) {
+    try {
+        await api('/api/community/' + id, { method: 'PATCH', body: JSON.stringify({ status }) });
+        showToast('Status set to ' + status); loadCommunity();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
 document.getElementById('api-key').value = state.apiKey;
 document.getElementById('conv-modal').addEventListener('click', (e) => {
     if (e.target.id === 'conv-modal') closeModal();
 });
+updateAlertsButton();
+startAlertPolling(false);
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/dashboard/sw.js', { scope: '/dashboard/' }).catch(() => {});
+    });
+}
 loadOverview();
 </script>
 </body>

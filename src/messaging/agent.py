@@ -23,7 +23,8 @@ from ..core.models import (
 )
 from ..nlp.generate_reply import generate_reply_with_prompt
 from . import intel
-from .personas import build_system_prompt, get_persona_for_conversation, seed_personas
+from .fake_identity import format_identity_prompt, get_or_create_identity
+from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
 from .photon import PhotonClient, PhotonError
 
 logger = logging.getLogger("scambot.honeypot")
@@ -209,8 +210,10 @@ async def _generate_persona_reply(
     db: Session, conversation: Conversation, persona: Persona, inbound_text: str, inbound_message_id: int
 ) -> str:
     history = _conversation_history(db, conversation, exclude_message_id=inbound_message_id)
+    identity = get_or_create_identity(db, conversation)
+    system_prompt = build_system_prompt(persona, format_identity_prompt(identity))
     try:
-        reply = await generate_reply_with_prompt(inbound_text, build_system_prompt(persona), history)
+        reply = await generate_reply_with_prompt(inbound_text, system_prompt, history)
     except Exception as exc:
         logger.error("[HONEYPOT] LLM reply failed: %s", exc)
         reply = ""
@@ -282,7 +285,7 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             peer_handle=peer_handle,
             peer_user_id=sent_by.get("id"),
             peer_display_name=(sent_by.get("metadata") or {}).get("displayName") if isinstance(sent_by.get("metadata"), dict) else None,
-            persona_key=None if trusted else settings.MESSAGING_PERSONA,
+            persona_key=None if trusted else pick_persona_key(db),
             mode="trusted" if trusted else "honeypot",
             status="active",
             first_message_at=now,
@@ -336,6 +339,13 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
                 raw_value=att_id, source="inbound_message", confidence=0.9,
                 notes=json_dumps_safe(obj.get("content")),
             ))
+
+    # Evidence Vault: preserve the inbound message exactly as received (fail-soft)
+    try:
+        from ..evidence.vault import record_message_evidence
+        record_message_evidence(db, conversation, inbound_message)
+    except Exception as exc:
+        logger.warning("[EVIDENCE] Could not preserve inbound message: %s", exc)
 
     # Scam scoring (known number + text heuristics)
     score, category = intel.combined_scam_score(db, peer_handle, inbound_text)
@@ -391,6 +401,11 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
         conversation.message_count = (conversation.message_count or 0) + 1
         conversation.last_message_at = outbound.created_at
         db.flush()
+        try:
+            from ..evidence.vault import record_message_evidence
+            record_message_evidence(db, conversation, outbound)
+        except Exception as exc:
+            logger.warning("[EVIDENCE] Could not preserve outbound message: %s", exc)
 
     db.commit()
     logger.info(

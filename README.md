@@ -107,6 +107,22 @@ reachable. `GEOIP_ENABLED=true` adds coarse city/ISP info via ip-api.com.
 | `POST /telephony/voice`, `/telephony/transfer`, `/telephony/media-stream` | Twilio |
 | `GET /health` | Health check |
 
+## Intelligence & Evidence Platform
+
+PackieAI now adds an evidence-preservation and scam-intelligence layer on top of the honeypot:
+
+- **Evidence Vault**: original messages, files and tracking events stored once by SHA-256, with access log, chain of custody, verification and ZIP export with `manifest.json`.
+- **Intelligence**: phone normalization and optional carrier lookup, SSRF-safe domain/URL inspection with optional VirusTotal / URLhaus / urlscan adapters, wallet indicators with explorer links.
+- **Relationship graph**: evidence-backed links between phones, domains, wallets, payments, conversations and cases, each with a confidence label.
+- **Case management**: cases with statuses, linked conversations, notes, evidence and timeline.
+- **PDF reports**: 16-section report with evidence classification (verified observations, third-party intelligence, AI assessments, unconfirmed leads) and a SHA-256 manifest. Nothing is sent automatically.
+- **Community intelligence**: voluntary submissions marked as unverified, with dedupe, report counts and moderation.
+- **Dashboard**: new tabs Intel, Graph, Evidence Vault, Cases, Reports, Community.
+
+New API routes live in `src/api/platform_routes.py` and use the existing `X-API-Key`. New env vars are in `.env.example` (`EVIDENCE_DIR`, `REPORT_DIR`, `INTEL_SAFE_FETCH`, `VIRUSTOTAL_API_KEY`, `URLSCAN_API_KEY`, `URLHAUS_ENABLED`, `COMMUNITY_SUBMISSIONS_ENABLED`).
+
+Full details, API reference and limitations: [docs/PLATFORM.md](docs/PLATFORM.md).
+
 ## Testing
 
 ```bash

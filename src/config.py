@@ -82,6 +82,8 @@ class _Settings:
         # Persona
         self.DEFAULT_PERSONA = os.getenv("DEFAULT_PERSONA", "elderly_cardholder")
         self.MESSAGING_PERSONA = os.getenv("MESSAGING_PERSONA", "") or self.DEFAULT_PERSONA
+        # Pick a random active persona for each new number (stays the same for that number)
+        self.RANDOM_PERSONA = os.getenv("RANDOM_PERSONA", "true").lower() == "true"
 
         # Photon messaging (iMessage, WhatsApp, SMS)
         self.PHOTON_API_KEY = os.getenv("PHOTON_API_KEY", "")
@@ -105,9 +107,23 @@ class _Settings:
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
         # Photo shown on the tracked page (file in src/static/photos/)
         self.TRACKED_PHOTO = os.getenv("TRACKED_PHOTO", "elderly_cardholder.jpg")
+        # Link preview in iMessage/WhatsApp: "tease" = broken-looking preview that asks
+        # the target to tap to open the photo; "photo" = show the photo in the preview.
+        self.TRACKED_PREVIEW = os.getenv("TRACKED_PREVIEW", "tease").lower()
         self.GEOIP_ENABLED = os.getenv("GEOIP_ENABLED", "true").lower() == "true"
         self.EXPORT_DIR = os.getenv("EXPORT_DIR", str(_BASE_DIR / "data" / "exports"))
         self.ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", str(_BASE_DIR / "data" / "attachments"))
+
+        # Evidence vault + intelligence platform
+        self.EVIDENCE_DIR = os.getenv("EVIDENCE_DIR", str(_BASE_DIR / "data" / "evidence"))
+        self.REPORT_DIR = os.getenv("REPORT_DIR", str(_BASE_DIR / "data" / "reports"))
+        self.INTEL_SAFE_FETCH = os.getenv("INTEL_SAFE_FETCH", "true").lower() == "true"
+        self.INTEL_FETCH_TIMEOUT = float(os.getenv("INTEL_FETCH_TIMEOUT", "8"))
+        self.INTEL_FETCH_MAX_BYTES = int(os.getenv("INTEL_FETCH_MAX_BYTES", "262144"))
+        self.VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY", "")
+        self.URLSCAN_API_KEY = os.getenv("URLSCAN_API_KEY", "")
+        self.URLHAUS_ENABLED = os.getenv("URLHAUS_ENABLED", "true").lower() == "true"
+        self.COMMUNITY_SUBMISSIONS_ENABLED = os.getenv("COMMUNITY_SUBMISSIONS_ENABLED", "true").lower() == "true"
 
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))

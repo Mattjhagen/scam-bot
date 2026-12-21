@@ -211,6 +211,8 @@ def test_honeypot_imessage_flow(client, monkeypatch):
         assert reply_mock.await_count == 1
         system_prompt = reply_mock.await_args.args[1]
         assert "HONEYPOT MISSION" in system_prompt
+        assert "YOUR FAKE IDENTITY" in system_prompt
+        assert "Social Security Number" in system_prompt and "routing number" in system_prompt
 
         # Duplicate delivery is acknowledged and does not reply twice
         dup = _post_webhook(client, event)
@@ -226,7 +228,16 @@ def test_honeypot_imessage_flow(client, monkeypatch):
         assert conv.is_scam is True
         assert conv.scam_score >= 0.5
         assert conv.scam_type == "bank_fraud"
-        assert conv.persona_key == settings.MESSAGING_PERSONA
+        assert conv.persona_key in {
+            "elderly_cardholder", "eccentric_grandma", "confused_cia_agent",
+            "confused_tech_guy", "bureaucratic_clerk",
+        }
+        # Fake identity is created once and saved on the conversation
+        from src.messaging.fake_identity import luhn_valid
+        ident = (conv.metadata_json or {}).get("identity")
+        assert ident and luhn_valid(ident["card_number"])
+        assert re.match(r"^\d{3}-\d{2}-\d{4}$", ident["ssn"])
+        assert re.match(r"^\d{9}$", ident["routing_number"])
         assert conv.message_count == 2
         messages = db.query(ConversationMessage).filter_by(conversation_id=conv.id).order_by(ConversationMessage.id).all()
         assert [m.direction for m in messages] == ["inbound", "outbound"]
@@ -350,6 +361,107 @@ def test_ignores_agent_messages_groups_and_unknown_events(client, monkeypatch):
         db.close()
 
 
+def test_fake_identity_is_valid_and_consistent():
+    from src.messaging.fake_identity import (
+        generate_identity, luhn_valid,
+    )
+
+    a = generate_identity("+15557650101|imessage", "elderly_cardholder")
+    b = generate_identity("+15557650101|imessage", "elderly_cardholder")
+    c = generate_identity("+15557650999|imessage", "elderly_cardholder")
+    assert a == b
+    assert a["card_number"] != c["card_number"]
+    assert luhn_valid(a["card_number"]) and len(a["card_number"]) == 16
+    assert a["card_number"].startswith("4")
+    assert re.match(r"^\d{3}-\d{2}-\d{4}$", a["ssn"])
+    area = int(a["ssn"][:3])
+    assert 100 <= area <= 899 and area != 666
+    routing = a["routing_number"]
+    assert re.match(r"^\d{9}$", routing)
+    digits = [int(d) for d in routing]
+    assert (3 * (digits[0] + digits[3] + digits[6]) + 7 * (digits[1] + digits[4] + digits[7]) + (digits[2] + digits[5] + digits[8])) % 10 == 0
+    assert a["zip"] and a["state"] and a["address"] and a["email"].count("@") == 1
+
+
+def test_fake_identity_stays_same_for_same_conversation(client, monkeypatch):
+    monkeypatch.setattr(settings, "PHOTON_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    fake = _make_fake_photon()
+    reply_mock = AsyncMock(return_value="Sure, dear.")
+    with patch("src.messaging.agent.photon_client", fake), \
+         patch("src.messaging.agent.generate_reply_with_prompt", reply_mock):
+        e1 = _event(content={"type": "text", "format": "plain", "text": "What is your social security number?"})
+        assert _post_webhook(client, e1).status_code == 200
+        e2 = _event(
+            event_id="pho_evt_2", message_id="pho_msg_in_2",
+            content={"type": "text", "format": "plain", "text": "And your card number and address?"},
+        )
+        assert _post_webhook(client, e2).status_code == 200
+    prompts = [call.args[1] for call in reply_mock.await_args_list]
+    assert len(prompts) == 2
+    import re as _re
+    ssn1 = _re.search(r"Social Security Number: ([0-9-]+)", prompts[0]).group(1)
+    ssn2 = _re.search(r"Social Security Number: ([0-9-]+)", prompts[1]).group(1)
+    card1 = _re.search(r"Debit card: (\d+)", prompts[0]).group(1)
+    card2 = _re.search(r"Debit card: (\d+)", prompts[1]).group(1)
+    assert ssn1 == ssn2 and card1 == card2
+
+
+def test_random_persona_sticks_to_same_number_and_picks_its_photo(client, monkeypatch):
+    monkeypatch.setattr(settings, "PHOTON_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    fake = _make_fake_photon()
+    reply_mock = AsyncMock(return_value="Oh dear, here you go.")
+    picks = iter(["eccentric_grandma", "confused_tech_guy"])
+    with patch("src.messaging.agent.photon_client", fake), \
+         patch("src.messaging.agent.generate_reply_with_prompt", reply_mock), \
+         patch("src.messaging.agent.pick_persona_key", lambda db: next(picks)):
+        # Same number, two messages: persona is chosen once and kept
+        e1 = _event(content={"type": "text", "format": "plain", "text": "Hi, can you send me a photo of your card?"})
+        assert _post_webhook(client, e1).status_code == 200
+        e2 = _event(
+            event_id="pho_evt_2", message_id="pho_msg_in_2",
+            content={"type": "text", "format": "plain", "text": "Please send a photo of the card now."},
+        )
+        assert _post_webhook(client, e2).status_code == 200
+        assert fake.send_text.await_count == 2
+        sent_text = fake.send_text.await_args.kwargs["text"]
+        token = re.search(r"/t/([A-Za-z0-9]+)", sent_text).group(1)
+
+        # A different number gets the next random persona
+        other = _event(
+            event_id="pho_evt_3", message_id="pho_msg_in_3", handle="+15557650999",
+            space_id="pho_spc_9", agent_id="pho_usr_agent_9",
+            content={"type": "text", "format": "plain", "text": "Hello?"},
+        )
+        assert _post_webhook(client, other).status_code == 200
+
+    db = SessionLocal()
+    try:
+        convs = db.query(Conversation).order_by(Conversation.id.asc()).all()
+        assert [c.persona_key for c in convs] == ["eccentric_grandma", "confused_tech_guy"]
+        grandma_id = convs[0].id
+    finally:
+        db.close()
+
+    # The tracked photo matches the conversation's persona
+    page = client.get(f"/t/{token}")
+    assert page.status_code == 200
+    photo = client.get(f"/t/{token}/photo.jpg?view=1")
+    assert photo.status_code == 200
+    with open("src/static/photos/eccentric_grandma.jpg", "rb") as f:
+        assert photo.content == f.read()
+
+    # In "photo" preview mode the og:image is present and works for preview bots
+    monkeypatch.setattr(settings, "TRACKED_PREVIEW", "photo")
+    rich = client.get(f"/t/{token}")
+    assert 'property="og:image"' in rich.text
+    assert "photo could not be displayed" not in rich.text.lower()
+    assert client.get(f"/t/{token}/photo.jpg").status_code == 200
+
+    # Checking the conversation detail still shows the stored persona
+    detail = client.get(f"/api/conversations/{grandma_id}", headers=API_HEADERS).json()
+    assert detail["persona_key"] == "eccentric_grandma"
+
+
 # --- Tracked evidence links, hits, number pools ---
 
 
@@ -404,10 +516,14 @@ def test_tracked_link_hits_geo_and_pools(client, monkeypatch):
     assert f"/t/{token}.png" in hit.text  # tracking pixel embedded
     assert f"/t/{token}/photo.jpg" in hit.text  # shows a photo of a person, not a card
 
-    photo = client.get(f"/t/{token}/photo.jpg")
+    # Tease mode: bare photo URL is a 404 (preview bots get no image), the page uses ?view=1
+    assert client.get(f"/t/{token}/photo.jpg").status_code == 404
+    assert "photo could not be displayed" in hit.text.lower()
+    assert 'property="og:image"' not in hit.text
+    photo = client.get(f"/t/{token}/photo.jpg?view=1")
     assert photo.status_code == 200
     assert photo.headers["content-type"] == "image/jpeg"
-    assert client.get("/t/does-not-exist/photo.jpg").status_code == 404
+    assert client.get("/t/does-not-exist/photo.jpg?view=1").status_code == 404
 
     # Link-preview bot fetches it -> flagged as bot, not used for location
     bot_hit = client.get(f"/t/{token}", headers={"user-agent": "facebookexternalhit/1.1"})
@@ -619,6 +735,19 @@ def test_dashboard_and_favicon(client):
     assert "svg" in favicon.headers["content-type"]
     root_icon = client.get("/favicon.ico")
     assert root_icon.status_code == 200
+    # PWA: manifest, service worker and icons
+    assert "manifest.webmanifest" in page.text
+    manifest = client.get("/dashboard/manifest.webmanifest")
+    assert manifest.status_code == 200
+    data = manifest.json()
+    assert data["start_url"] == "/dashboard/"
+    assert data["display"] == "standalone"
+    assert len(data["icons"]) >= 2
+    sw = client.get("/dashboard/sw.js")
+    assert sw.status_code == 200
+    assert "javascript" in sw.headers["content-type"]
+    for icon in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
+        assert client.get(f"/dashboard/{icon}").status_code == 200
 
 
 def test_reply_delay_looks_human(monkeypatch):

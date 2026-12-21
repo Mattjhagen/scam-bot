@@ -14,3 +14,5 @@ data/
 .vscode
 
 .venv/
+
+scambot-signing-key.pub.asc
