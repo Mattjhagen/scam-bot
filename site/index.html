@@ -64,6 +64,7 @@ z=a.getElementsByTagName(m)[0];t.async=1;t.src=i;z.parentNode.insertBefore(t,z)}
       <nav class="nav-wrap" aria-label="Primary">
         <ul class="nav-links" id="primary-nav">
           <li><a href="#how-it-works">How it works</a></li>
+          <li><a href="#live-feed">Live feed</a></li>
           <li><a href="#features">Features</a></li>
           <li><a href="#distribution">Distribution Center</a></li>
           <li><a href="#evidence">Evidence</a></li>
@@ -88,18 +89,18 @@ z=a.getElementsByTagName(m)[0];t.async=1;t.src=i;z.parentNode.insertBefore(t,z)}
           <h1 id="hero-title">Waste scammers' time.<br><span class="grad-text">Keep the evidence.</span></h1>
           <p class="hero-lead">PackieAI answers suspicious calls and texts with controlled AI personas. It keeps scammers engaged, pulls out the numbers, links and wallets they use, and turns the whole conversation into organized evidence you can review and report.</p>
           <div class="hero-actions">
-            <a class="btn btn-primary btn-lg" href="tel:+19472254324">
-              <svg class="icon"><use href="#i-phone"/></svg>
-              Try the demo line <span class="btn-sub">(402) 532-4053</span>
+            <a class="btn btn-primary btn-lg" href="mailto:info@pacmacmobile.com?subject=PackieAI%20early%20access">
+              <svg class="icon"><use href="#i-mail"/></svg>
+              Get early access
             </a>
-            <a class="btn btn-secondary btn-lg" href="#how-it-works">See how it works <svg class="icon"><use href="#i-arrow"/></svg></a>
+            <a class="btn btn-secondary btn-lg" href="#live-feed">See live feed <svg class="icon"><use href="#i-arrow"/></svg></a>
           </div>
           <ul class="hero-points" aria-label="Key points">
             <li><svg class="icon"><use href="#i-check"/></svg> Voice, iMessage, WhatsApp and SMS</li>
             <li><svg class="icon"><use href="#i-check"/></svg> Reports prepared for human review</li>
             <li><svg class="icon"><use href="#i-check"/></svg> Open source and self-hostable</li>
           </ul>
-          <p class="hero-note">Demo line availability may vary. PackieAI is an anti-fraud research project, not an emergency service.</p>
+          <p class="hero-note">PackieAI is an anti-fraud research project, not an emergency service. Research phone numbers are never published on this site.</p>
         </div>
 
         <div class="hero-visual" data-reveal>
@@ -131,7 +132,7 @@ z=a.getElementsByTagName(m)[0];t.async=1;t.src=i;z.parentNode.insertBefore(t,z)}
               <div class="extract-panel">
                 <div class="extract-title"><svg class="icon"><use href="#i-spark"/></svg> Extracted for review</div>
                 <div class="extract-chips">
-                  <span class="chip"><svg class="icon"><use href="#i-phone"/></svg> +1 &bull;&bull;&bull; &bull;&bull;&bull; 0199</span>
+                  <span class="chip"><svg class="icon"><use href="#i-phone"/></svg> Phone number hidden</span>
                   <span class="chip"><svg class="icon"><use href="#i-link"/></svg> example-payments.invalid</span>
                   <span class="chip"><svg class="icon"><use href="#i-tag"/></svg> gift cards</span>
                   <span class="chip"><svg class="icon"><use href="#i-clock"/></svg> linked evidence</span>
@@ -199,6 +200,27 @@ z=a.getElementsByTagName(m)[0];t.async=1;t.src=i;z.parentNode.insertBefore(t,z)}
             <h3>Review and export</h3>
             <p>Each contact has an investigation case with a timeline, evidence vault items and reports. PackieAI prepares the report; a human decides whether and where to submit it.</p>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE FEED -->
+    <section id="live-feed" class="section" aria-labelledby="live-title">
+      <div class="container">
+        <div class="section-head" data-reveal>
+          <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> Live from the honeypot</p>
+          <h2 id="live-title">Real conversations, shared with care</h2>
+          <p class="section-lead">A selection of honeypot conversations approved by an administrator. Every phone number is removed before anything appears here, so scammers cannot search for our research lines. Nothing is published without a human decision.</p>
+        </div>
+        <div class="live-feed-shell" data-reveal>
+          <div class="live-feed-bar">
+            <span class="live-feed-label"><span class="pulse-dot" aria-hidden="true"></span> Approved by a human</span>
+            <span class="live-feed-meta" id="showcase-updated">Phone numbers and private data removed</span>
+            <button class="copy-btn" id="showcase-refresh" type="button">Refresh</button>
+          </div>
+          <div id="showcase-feed" class="showcase-grid" data-api-base="https://scam.packieai.help" aria-live="polite">
+            <div class="showcase-empty">Loading approved conversations...</div>
+          </div>
         </div>
       </div>
     </section>
@@ -488,8 +510,8 @@ docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build</
             <p>The code is open source and you can self-host it. You pay only for the services you choose, such as a Twilio number or AI and TTS providers. Many parts work with free tiers or local models. For hosted access, contact us at <a href="mailto:info@pacmacmobile.com">info@pacmacmobile.com</a>.</p>
           </details>
           <details>
-            <summary>Is it safe to use a demo line?</summary>
-            <p>The demo line is a controlled scam-research channel. Never send money, passwords, card numbers or personal information to it or to any suspected scammer. PackieAI is not an emergency service; contact local authorities or your bank through official channels if you are a victim of fraud.</p>
+            <summary>What appears in the live feed?</summary>
+            <p>Only conversations that an administrator reviews and approves in the dashboard. The public copy hides every phone number and removes private records such as handles, IP addresses, tracked links and contact details. You can remove an approved conversation at any time. PackieAI is not an emergency service; contact local authorities or your bank through official channels if you are a victim of fraud.</p>
           </details>
         </div>
       </div>
@@ -501,11 +523,11 @@ docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build</
         <div>
           <p class="eyebrow">Give scammers something else to do</p>
           <h2 id="cta-title">Ready to waste a scammer's time?</h2>
-          <p>Try the demo line, explore the open code, or ask about hosted access.</p>
+          <p>See approved conversations, explore the open code, or ask about hosted access.</p>
         </div>
         <div class="cta-actions">
-          <a class="btn btn-primary btn-lg" href="tel:+19472254324"><svg class="icon"><use href="#i-phone"/></svg> Call the demo line</a>
-          <a class="btn btn-secondary btn-lg" href="mailto:info@pacmacmobile.com?subject=PackieAI%20early%20access"><svg class="icon"><use href="#i-mail"/></svg> Get early access</a>
+          <a class="btn btn-primary btn-lg" href="mailto:info@pacmacmobile.com?subject=PackieAI%20early%20access"><svg class="icon"><use href="#i-mail"/></svg> Get early access</a>
+          <a class="btn btn-secondary btn-lg" href="#live-feed">See live feed <svg class="icon"><use href="#i-arrow"/></svg></a>
         </div>
       </div>
     </section>
@@ -525,6 +547,7 @@ docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build</
       <div class="footer-col">
         <h4>Product</h4>
         <ul>
+          <li><a href="#live-feed">Live feed</a></li>
           <li><a href="#features">Features</a></li>
           <li><a href="#distribution">Distribution Center</a></li>
           <li><a href="#evidence">Evidence pipeline</a></li>
@@ -547,12 +570,14 @@ docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build</
           <li><a href="#faq">FAQ</a></li>
           <li>Not an emergency service</li>
           <li>Only use channels you own</li>
+          <li>No phone numbers on this site</li>
+          <li>No phone numbers on this site</li>
         </ul>
       </div>
     </div>
     <div class="container footer-bottom">
       <span>&copy; 2026 PacMac Mobile LLC. All rights reserved.</span>
-      <span>PackieAI is an anti-fraud research project. Demo line availability may vary.</span>
+      <span>PackieAI is an anti-fraud research project. Phone numbers are never published here.</span>
     </div>
   </footer>
 

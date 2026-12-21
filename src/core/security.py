@@ -157,6 +157,8 @@ def _bucket_for(request: Request) -> tuple[str, int]:
         return "webhook", int(settings.RATE_LIMIT_WEBHOOK_PER_MINUTE)
     if path.startswith("/telephony/"):
         return "telephony", int(settings.RATE_LIMIT_TELEPHONY_PER_MINUTE)
+    if path.startswith("/api/public/"):
+        return "public", int(settings.RATE_LIMIT_PUBLIC_PER_MINUTE)
     if path.startswith("/api/"):
         return "api", int(settings.RATE_LIMIT_API_PER_MINUTE)
     if path.startswith("/t/"):

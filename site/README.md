@@ -21,9 +21,16 @@ python3 -m http.server 8080
 # open http://localhost:8080/
 ```
 
+## Live feed
+
+- The public **Live feed** section (`#live-feed`) fetches `GET https://scam.packieai.help/api/public/showcase` and renders it in `script.js`.
+- Only conversations approved by an administrator in the dashboard appear. Approving is a manual admin action; nothing is auto-published.
+- Phone numbers are removed on the server before storage and again in the browser before rendering. Do not add a phone number or `tel:` link to this site.
+- The feed also hides private records: conversation IDs, contact IDs, case IDs, handles, IP addresses, tracked links and raw indicators.
+
 ## Notes
 
-- The old site's demo number `(402) 532-4053` and its existing `tel:` link are kept. Update them if the demo line changed.
+- Do not publish any research or personal phone number on this site. Scammers can search and index the page and learn that a number is not a real person.
 - The old site's Impact verification meta/script and Intervo chat widget are kept so existing integrations do not break.
 - Reports are described as prepared for human review. PackieAI does not claim to submit reports automatically.
 - No invented statistics, testimonials, or partner logos are used.

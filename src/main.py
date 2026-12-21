@@ -20,6 +20,7 @@ from .api.settings_routes import router as settings_router
 from .api.synthetic_routes import router as synthetic_router
 from .api.security_routes import router as security_router
 from .api.distribution_routes import router as distribution_router
+from .api.showcase_routes import router as showcase_router
 from .core.cf_access import cloudflare_access_middleware
 from .core.security import security_middleware
 from .messaging.personas import seed_personas
@@ -65,6 +66,8 @@ app = FastAPI(
 allowed_origins = []
 if settings.PUBLIC_HOST:
     allowed_origins.append(f"https://{settings.PUBLIC_HOST}")
+# Public marketing site fetches the read-only approved showcase feed.
+allowed_origins.extend(["https://packieai.help", "https://www.packieai.help"])
 if settings.ENV != "production":
     allowed_origins.append("http://localhost:8000")
 
@@ -97,6 +100,7 @@ app.include_router(settings_router)
 app.include_router(synthetic_router)
 app.include_router(security_router)
 app.include_router(distribution_router)
+app.include_router(showcase_router)
 
 
 @app.get("/")

@@ -40,12 +40,14 @@ def pytest_runtest_teardown(item, nextitem):
         User, CallRecord, ScamReport, ScamNumber, Notification, UserNote,
         Persona, Conversation, ConversationMessage, IntelEntity, TrackedLink, TrackedHit, WebhookEvent, SecurityEvent,
         DistributionAttribution, DistributionScript, DistributionCampaign, DistributionOpportunity,
+        PublicShowcase,
     )
     from src.core.security import reset_rate_limits
     reset_rate_limits()
     from src.messaging.personas import seed_personas
     db = SessionLocal()
     try:
+        db.query(PublicShowcase).delete()
         db.query(DistributionAttribution).delete()
         db.query(DistributionScript).delete()
         db.query(DistributionCampaign).delete()
