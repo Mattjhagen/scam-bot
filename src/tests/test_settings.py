@@ -53,6 +53,20 @@ def test_gate_disabled_by_default(client, monkeypatch):
     assert client.get("/dashboard/").status_code == 200
 
 
+def test_dashboard_is_blocked_in_production_without_gate_config(client, monkeypatch):
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "CF_ACCESS_TEAM_DOMAIN", "")
+    monkeypatch.setattr(settings, "CF_ACCESS_AUD", "")
+    blocked = client.get("/dashboard/")
+    assert blocked.status_code == 403
+    assert "Dashboard access disabled" in blocked.text
+    assert "CF_ACCESS_TEAM_DOMAIN" in blocked.text
+    # The dashboard assets are blocked too, and public paths stay open.
+    assert client.get("/dashboard/index.html").status_code == 403
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/public/showcase").status_code == 200
+
+
 def test_gate_requires_verified_email_code(client, monkeypatch):
     monkeypatch.setattr(settings, "CF_ACCESS_TEAM_DOMAIN", "testteam.cloudflareaccess.com")
     monkeypatch.setattr(settings, "CF_ACCESS_AUD", "aud-tag-123")
@@ -96,6 +110,9 @@ def test_gate_requires_verified_email_code(client, monkeypatch):
         assert client.get("/api/settings/ai", headers=HEADERS).status_code == 200
     finally:
         client.cookies.clear()
+
+    # Dashboard assets require the gate when configured, not only the page.
+    assert client.get("/dashboard/index.html").status_code == 403
 
     # Public paths stay open: health, tracked links and provider webhooks (no CF session there)
     assert client.get("/health").status_code == 200

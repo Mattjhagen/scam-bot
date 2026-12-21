@@ -194,7 +194,7 @@ def validate_startup():
     elif len(settings.API_KEY) < 24:
         logger.warning("API_KEY is shorter than 24 characters — use a longer random value")
     if not (settings.CF_ACCESS_TEAM_DOMAIN and settings.CF_ACCESS_AUD):
-        logger.warning("Cloudflare Access gate is not configured — dashboard sign-in gate is OFF (API routes still need API_KEY)")
+        logger.warning("Cloudflare Access gate is not configured — the dashboard is blocked in production until CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set (API routes still need API_KEY)")
     if not settings.PHOTON_WEBHOOK_SECRET:
         logger.warning("PHOTON_WEBHOOK_SECRET is not set — unsigned Photon webhooks will be rejected in production")
     if not settings.OWNER_PHONE:

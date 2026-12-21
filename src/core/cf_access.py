@@ -33,6 +33,10 @@ def _is_public_path(path: str) -> bool:
     return any(path == p or path.startswith(p) for p in PUBLIC_PREFIXES)
 
 
+def _is_dashboard_path(path: str) -> bool:
+    return path == "/dashboard" or path.startswith("/dashboard/")
+
+
 @lru_cache(maxsize=4)
 def _jwks_client(team_domain: str) -> jwt.PyJWKClient:
     return jwt.PyJWKClient(f"https://{team_domain}/cdn-cgi/access/certs", cache_keys=True, lifespan=300)
@@ -68,10 +72,21 @@ def _extract_token(request: Request) -> Optional[str]:
 
 
 async def cloudflare_access_middleware(request: Request, call_next):
-    """FastAPI middleware. Skips everything when the gate is not configured."""
-    if not gate_enabled():
-        return await call_next(request)
+    """FastAPI middleware. Blocks the dashboard if no access gate is configured in production."""
     path = request.url.path
+    if not gate_enabled():
+        if settings.ENV == "production" and _is_dashboard_path(path):
+            return HTMLResponse(
+                status_code=403,
+                content=(
+                    "<!doctype html><html><head><meta charset='utf-8'><title>Dashboard access disabled</title></head>"
+                    "<body style='font-family:system-ui;background:#070b14;color:#e5e7eb;padding:48px;'>"
+                    "<h1>Dashboard access disabled</h1>"
+                    "<p>The dashboard is gated. Set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD on the server to turn on Cloudflare Access sign-in.</p>"
+                    "</body></html>"
+                ),
+            )
+        return await call_next(request)
     if _is_public_path(path):
         return await call_next(request)
     token = _extract_token(request)

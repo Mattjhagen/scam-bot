@@ -300,6 +300,8 @@ def test_public_site_has_no_phone_number_or_tel_link():
     readme = (root / "README.md").read_text(encoding="utf-8")
     combined = (html + script).lower()
     assert "tel:" not in combined
+    assert "scam.packieai.help/dashboard" not in combined
+    assert "open dashboard" not in combined
     assert "4025324053" not in combined.replace(" ", "").replace("-", "")
     assert "(402)" not in html
     assert "19472254324" not in combined
