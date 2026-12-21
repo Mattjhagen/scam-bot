@@ -340,6 +340,13 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
                 notes=json_dumps_safe(obj.get("content")),
             ))
 
+    # Evidence Vault: preserve the inbound message exactly as received (fail-soft)
+    try:
+        from ..evidence.vault import record_message_evidence
+        record_message_evidence(db, conversation, inbound_message)
+    except Exception as exc:
+        logger.warning("[EVIDENCE] Could not preserve inbound message: %s", exc)
+
     # Scam scoring (known number + text heuristics)
     score, category = intel.combined_scam_score(db, peer_handle, inbound_text)
     if score > (conversation.scam_score or 0):
@@ -394,6 +401,11 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
         conversation.message_count = (conversation.message_count or 0) + 1
         conversation.last_message_at = outbound.created_at
         db.flush()
+        try:
+            from ..evidence.vault import record_message_evidence
+            record_message_evidence(db, conversation, outbound)
+        except Exception as exc:
+            logger.warning("[EVIDENCE] Could not preserve outbound message: %s", exc)
 
     db.commit()
     logger.info(

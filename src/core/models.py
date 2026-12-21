@@ -291,3 +291,197 @@ class WebhookEvent(Base):
     processed = Column(Boolean, default=False)
     error = Column(Text, nullable=True)
     received_at = Column(DateTime, default=_utcnow)
+
+
+# --- Evidence intelligence platform (Phase 1: vault, cases, intel, reports) ---
+
+class Case(Base):
+    """Investigation case that groups conversations, evidence and indicators."""
+    __tablename__ = "cases"
+
+    id = Column(Integer, primary_key=True, index=True)
+    case_number = Column(String(40), unique=True, index=True, nullable=False)
+    title = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    status = Column(String(40), default="new", index=True)  # new|reviewing|active|awaiting_evidence|ready_for_reporting|reported|closed
+    priority = Column(String(20), default="normal")  # low|normal|high|urgent
+    opened_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    reported_to = Column(Text, nullable=True)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class CaseNote(Base):
+    __tablename__ = "case_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    case_id = Column(Integer, ForeignKey("cases.id"), nullable=False, index=True)
+    author = Column(String(120), default="owner")
+    text = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class CaseConversation(Base):
+    __tablename__ = "case_conversations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    case_id = Column(Integer, ForeignKey("cases.id"), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=False, index=True)
+    added_at = Column(DateTime, default=_utcnow)
+
+
+class EvidenceItem(Base):
+    """Original evidence record. Files are stored by SHA-256 and never overwritten."""
+    __tablename__ = "evidence_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    evidence_uid = Column(String(40), unique=True, index=True, nullable=False)
+    case_id = Column(Integer, ForeignKey("cases.id"), nullable=True, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    evidence_type = Column(String(40), nullable=False, index=True)  # text_message|voice_recording|transcript|image|attachment|url|tracking_event|phone_intel|domain_intel|crypto_intel|payment|report|other
+    source = Column(String(60), default="honeypot")  # photon|twilio|manual|tracked_link|provider
+    channel = Column(String(40), nullable=True)
+    original_timestamp = Column(DateTime, nullable=True)
+    collected_at = Column(DateTime, default=_utcnow, index=True)
+    provider_message_id = Column(String(200), nullable=True)
+    content_text = Column(Text, nullable=True)
+    file_path = Column(String(500), nullable=True)
+    file_type = Column(String(100), nullable=True)
+    file_size = Column(Integer, nullable=True)
+    sha256 = Column(String(64), nullable=True, index=True)
+    phone = Column(String(40), nullable=True, index=True)
+    url = Column(String(2000), nullable=True)
+    wallet = Column(String(200), nullable=True, index=True)
+    email = Column(String(200), nullable=True)
+    payment_id = Column(String(200), nullable=True)
+    ai_analysis = Column(Text, nullable=True)  # clearly marked AI-generated interpretation
+    confidence = Column(Float, default=1.0)
+    verification_status = Column(String(40), default="verified_observation")  # verified_observation|third_party_intel|ai_assessment|unconfirmed_lead
+    is_original = Column(Boolean, default=True)
+    meta_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class EvidenceAccessLog(Base):
+    __tablename__ = "evidence_access_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    evidence_id = Column(Integer, ForeignKey("evidence_items.id"), nullable=False, index=True)
+    action = Column(String(40), nullable=False)  # viewed|downloaded|exported|verified
+    actor = Column(String(120), default="api")
+    detail = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class ChainOfCustodyEvent(Base):
+    __tablename__ = "chain_of_custody_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    evidence_id = Column(Integer, ForeignKey("evidence_items.id"), nullable=False, index=True)
+    event_type = Column(String(40), nullable=False)  # collected|accessed|exported|verified|updated|linked_case
+    description = Column(Text, nullable=True)
+    actor = Column(String(120), default="system")
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class IntelligenceLookup(Base):
+    __tablename__ = "intelligence_lookups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String(30), nullable=False, index=True)  # phone|domain|wallet
+    value = Column(String(500), nullable=False, index=True)
+    provider = Column(String(60), nullable=False)
+    status = Column(String(30), default="ok")  # ok|unavailable|error
+    result_json = Column(MutableDict.as_mutable(JSON), default=dict)
+    looked_up_at = Column(DateTime, default=_utcnow, index=True)
+
+
+class PhoneIntel(Base):
+    __tablename__ = "phone_intel"
+
+    id = Column(Integer, primary_key=True, index=True)
+    phone_number = Column(String(40), unique=True, index=True, nullable=False)
+    e164 = Column(String(40), nullable=True)
+    country_code = Column(String(10), nullable=True)
+    region_hint = Column(String(120), nullable=True)
+    carrier = Column(String(200), nullable=True)
+    number_type = Column(String(30), nullable=True)  # mobile|landline|voip|unknown
+    provider = Column(String(60), nullable=True)
+    looked_up_at = Column(DateTime, nullable=True)
+    first_seen = Column(DateTime, nullable=True)
+    last_seen = Column(DateTime, nullable=True)
+    conversation_count = Column(Integer, default=0)
+    message_count = Column(Integer, default=0)
+    report_count = Column(Integer, default=0)
+    meta_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class DomainIntel(Base):
+    __tablename__ = "domain_intel"
+
+    id = Column(Integer, primary_key=True, index=True)
+    domain = Column(String(300), unique=True, index=True, nullable=False)
+    original_url_sample = Column(String(2000), nullable=True)
+    registrar = Column(String(200), nullable=True)
+    created_date = Column(String(40), nullable=True)
+    domain_age_days = Column(Integer, nullable=True)
+    nameservers = Column(Text, nullable=True)
+    ip_address = Column(String(80), nullable=True)
+    asn = Column(String(80), nullable=True)
+    hosting = Column(String(200), nullable=True)
+    ssl_issuer = Column(String(200), nullable=True)
+    ssl_expires = Column(String(60), nullable=True)
+    redirect_chain_json = Column(JSON, default=list)
+    http_status = Column(Integer, nullable=True)
+    risk_indicators_json = Column(JSON, default=dict)  # provider flags (VirusTotal, URLhaus, urlscan)
+    first_seen = Column(DateTime, nullable=True)
+    last_seen = Column(DateTime, nullable=True)
+    last_lookup_at = Column(DateTime, nullable=True)
+    meta_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class WalletIntel(Base):
+    __tablename__ = "wallet_intel"
+
+    id = Column(Integer, primary_key=True, index=True)
+    address = Column(String(200), unique=True, index=True, nullable=False)
+    network = Column(String(20), nullable=False)  # btc|eth|trx
+    explorer_url = Column(String(300), nullable=True)
+    first_seen = Column(DateTime, nullable=True)
+    last_seen = Column(DateTime, nullable=True)
+    observation_count = Column(Integer, default=0)
+    transaction_hashes_json = Column(JSON, default=list)
+    associations_json = Column(JSON, default=list)
+    provider_json = Column(JSON, default=dict)
+    meta_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class CommunityIndicator(Base):
+    __tablename__ = "community_indicators"
+
+    id = Column(Integer, primary_key=True, index=True)
+    indicator_type = Column(String(30), nullable=False, index=True)  # phone|url|domain|wallet|email|handle|template
+    indicator_value = Column(String(1000), nullable=False, index=True)
+    normalized_value = Column(String(1000), nullable=True, index=True)
+    note = Column(Text, nullable=True)
+    reporter_hash = Column(String(64), nullable=True, index=True)
+    confidence = Column(Float, default=0.3)
+    status = Column(String(20), default="reported", index=True)  # reported|reviewing|confirmed|rejected|removed
+    report_count = Column(Integer, default=1)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    moderation_note = Column(Text, nullable=True)
+
+
+class CaseReport(Base):
+    __tablename__ = "case_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    case_id = Column(Integer, ForeignKey("cases.id"), nullable=False, index=True)
+    kind = Column(String(20), default="pdf")  # pdf|bundle
+    filename = Column(String(300), nullable=False)
+    file_path = Column(String(500), nullable=False)
+    sha256 = Column(String(64), nullable=True)
+    size_bytes = Column(Integer, nullable=True)
+    generated_at = Column(DateTime, default=_utcnow)
+    submitted_to = Column(Text, nullable=True)
+    submitted_at = Column(DateTime, nullable=True)

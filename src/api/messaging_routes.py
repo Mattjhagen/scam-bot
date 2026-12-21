@@ -132,6 +132,29 @@ def record_hit(db, link: TrackedLink, request: Request, hit_type: str = "link") 
     db.add(hit)
     link.hit_count = (link.hit_count or 0) + 1
     db.commit()
+    # Evidence Vault: preserve the tracking observation (fail-soft)
+    try:
+        import json as _json
+        from ..evidence.vault import add_evidence
+        add_evidence(
+            db,
+            evidence_type="tracking_event",
+            source="tracked_link",
+            conversation_id=link.conversation_id,
+            content_text=_json.dumps({
+                "link_id": link.id, "token": link.token, "hit_type": hit_type, "ip": ip,
+                "user_agent": user_agent, "is_bot": is_bot, "asn": geo.get("asn"), "isp": geo.get("isp"),
+                "country": geo.get("country"), "region": geo.get("region"), "city": geo.get("city"),
+                "accept_language": headers.get("accept-language"), "referer": headers.get("referer"),
+                "target_url": link.target_url,
+            }, sort_keys=True),
+            original_timestamp=hit.created_at,
+            verification_status="verified_observation",
+            meta={"tracked_link_id": link.id, "hit_id": hit.id},
+            actor="tracked_link",
+        )
+    except Exception as exc:
+        logger.warning("[EVIDENCE] Could not preserve tracking event: %s", exc)
     logger.info("[TRACK] %s hit link=%s type=%s bot=%s ip=%s", hit_type, link.token, hit_type, is_bot, ip)
     return hit
 

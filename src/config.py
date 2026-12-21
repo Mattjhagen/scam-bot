@@ -114,6 +114,17 @@ class _Settings:
         self.EXPORT_DIR = os.getenv("EXPORT_DIR", str(_BASE_DIR / "data" / "exports"))
         self.ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", str(_BASE_DIR / "data" / "attachments"))
 
+        # Evidence vault + intelligence platform
+        self.EVIDENCE_DIR = os.getenv("EVIDENCE_DIR", str(_BASE_DIR / "data" / "evidence"))
+        self.REPORT_DIR = os.getenv("REPORT_DIR", str(_BASE_DIR / "data" / "reports"))
+        self.INTEL_SAFE_FETCH = os.getenv("INTEL_SAFE_FETCH", "true").lower() == "true"
+        self.INTEL_FETCH_TIMEOUT = float(os.getenv("INTEL_FETCH_TIMEOUT", "8"))
+        self.INTEL_FETCH_MAX_BYTES = int(os.getenv("INTEL_FETCH_MAX_BYTES", "262144"))
+        self.VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY", "")
+        self.URLSCAN_API_KEY = os.getenv("URLSCAN_API_KEY", "")
+        self.URLHAUS_ENABLED = os.getenv("URLHAUS_ENABLED", "true").lower() == "true"
+        self.COMMUNITY_SUBMISSIONS_ENABLED = os.getenv("COMMUNITY_SUBMISSIONS_ENABLED", "true").lower() == "true"
+
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))
 
