@@ -63,7 +63,7 @@ paid user plan easily.
 
 | Plan | Price | What they get | Why it works |
 | --- | --- | --- | --- |
-| **Free** | $0 | Text the demo line (Telegram/WhatsApp/iMessage invite), 15 minutes of calls/month, weekly funny clip | Lets people try it and share clips |
+| **Free** | $0 | Invite to the chat demo (Telegram/WhatsApp/iMessage), 15 minutes of calls/month, weekly funny clip | Lets people try it and share clips |
 | **Plus** | $6.99/mo or $59/yr | One protected phone number, call forwarding to PackieAI, scam alerts by SMS/email, recordings + transcripts, evidence export | Cheaper than one gift-card loss ($200-$2,000 typical) |
 | **Family** | $14.99/mo or $129/yr | Up to 5 numbers (parents, grandparents), family dashboard, weekly recap email, priority personas | Adult children buy for parents |
 | **Business** | $49-$199/mo | 3-10 numbers, CSV/ZIP evidence exports, scam number lookup API, custom persona prompts, monthly threat report | Fake vendor/invoice and refund scams hit small firms hard |
@@ -120,14 +120,14 @@ Content engine:
   senior groups. Share real (anonymized) evidence stories, not ads.
 - Short blog or page on packieai.help for every common scam type ("gift card
   scam", "tech support scam", "IRS call") with a "give scammers a fake grandma"
-  call to action and a free demo number.
+  call to action and a free trial. Do not publish a phone number unless it is active.
 
 Landing page (packieai.help):
 - Headline: "Scam the scammers." Subhead: "PackieAI answers scam calls with a
   funny fake grandma, wastes their time, and records everything."
 - Playable example clip, live stats (minutes wasted, scammers caught), pricing,
   and a "Start free" button.
-- Free demo line: Telegram bot and an invite-only iMessage/WhatsApp line, so
+- Free trial: Telegram bot and an invite-only iMessage/WhatsApp chat, so
   anyone can try without a paid number.
 
 Referral loop:

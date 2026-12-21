@@ -57,9 +57,10 @@ The scoring engine enforces a hard safety cap: if `phone_numbers_permitted` is n
 Add to `.env`:
 
 ```env
-# Dedicated honeypot research number in E.164 format. Never use a personal number.
+# Dedicated, active honeypot research number in E.164 format. Never use a personal number.
+# Put the real number only in your private .env file. Never publish it on a public site or in docs.
 # Script generation is blocked while this is empty.
-HONEYPOT_CONTACT_NUMBER=+15550000000
+HONEYPOT_CONTACT_NUMBER=<your E.164 research number>
 
 # Use the configured AI provider for lead suggestions and smarter script copy.
 # When false (or when no AI provider is set), deterministic templates are used.
