@@ -141,6 +141,15 @@ Details and API: [docs/MEMORY.md](docs/MEMORY.md). New env vars are in `.env.exa
 
 Setup steps and API reference: [docs/SETTINGS.md](docs/SETTINGS.md).
 
+## Synthetic test personas
+
+- **Optional provider**: FakeAddressGenerator.com adapter (`GET /api/testing/address`). Docs publish the request only; no response schema or auth is documented. A live check on 2026-12-21 got a Cloudflare 403 challenge, so the adapter reports that honestly and never invents a result.
+- **Synthetic Persona Manager**: separate tables (`synthetic_personas`, `synthetic_test_sessions`) that are never linked to real contacts, conversations, evidence or cases. Every record is labeled `SYNTHETIC - NOT REAL DATA`.
+- **Dashboard**: new Synthetic Personas tab to generate, view, assign to test conversations, reset and delete test personas, and inspect provider status.
+- **Never use** synthetic data for KYC, financial applications, account registration, identity verification or contacting real people.
+
+Details, provider verification result, env vars and API: [docs/SYNTHETIC_PERSONAS.md](docs/SYNTHETIC_PERSONAS.md).
+
 ## Testing
 
 ```bash

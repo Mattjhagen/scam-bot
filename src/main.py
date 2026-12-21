@@ -17,6 +17,7 @@ from .api.admin_routes import router as admin_router
 from .api.platform_routes import router as platform_router
 from .api.contact_routes import router as contact_router
 from .api.settings_routes import router as settings_router
+from .api.synthetic_routes import router as synthetic_router
 from .core.cf_access import cloudflare_access_middleware
 from .messaging.personas import seed_personas
 
@@ -84,6 +85,7 @@ app.include_router(admin_router)
 app.include_router(platform_router)
 app.include_router(contact_router)
 app.include_router(settings_router)
+app.include_router(synthetic_router)
 
 
 @app.get("/")

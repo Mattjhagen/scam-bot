@@ -141,6 +141,12 @@ class _Settings:
         # When empty, a key is derived from API_KEY.
         self.SETTINGS_SECRET_KEY = os.getenv("SETTINGS_SECRET_KEY", "")
 
+        # Synthetic persona data provider (FakeAddressGenerator.com) - optional
+        self.FAKEADDRESSGENERATOR_ENABLED = os.getenv("FAKEADDRESSGENERATOR_ENABLED", "true").lower() == "true"
+        self.FAKEADDRESSGENERATOR_BASE_URL = os.getenv("FAKEADDRESSGENERATOR_BASE_URL", "https://www.fakeaddressgenerator.com").strip().rstrip("/")
+        self.FAKEADDRESSGENERATOR_TIMEOUT = float(os.getenv("FAKEADDRESSGENERATOR_TIMEOUT", "10"))
+        self.FAKEADDRESSGENERATOR_CACHE_TTL = int(os.getenv("FAKEADDRESSGENERATOR_CACHE_TTL", "600"))
+
         # Recording retention (days: 0 = never delete)
         self.RECORDING_RETENTION_DAYS = int(os.getenv("RECORDING_RETENTION_DAYS", "30"))
 
