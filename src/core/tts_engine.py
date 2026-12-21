@@ -48,8 +48,24 @@ _kokoro_voice_pack = None
 
 _tts_cache: dict[str, str] = {}
 
-TTS_CACHE_DIR = Path(BASE_DIR_STR) / "src" / "data" / "tts_cache"
-TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+def _resolve_tts_cache_dir() -> Path:
+    """Pick a writable cache dir. The app runs with a read-only root filesystem."""
+    env_dir = os.getenv("TTS_CACHE_DIR", "").strip()
+    candidates = [Path(env_dir)] if env_dir else []
+    candidates += [Path(settings.RECORDING_DIR).parent / "tts_cache", Path("/tmp/scambot_tts_cache")]
+    for candidate in candidates:
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            probe = candidate / ".write-test"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+            return candidate
+        except OSError:
+            continue
+    return Path("/tmp/scambot_tts_cache")
+
+
+TTS_CACHE_DIR = _resolve_tts_cache_dir()
 
 
 def _cache_key(text: str, provider: str, voice: str) -> str:
@@ -58,6 +74,10 @@ def _cache_key(text: str, provider: str, voice: str) -> str:
 
 
 def _cache_path(key: str, ext: str = "mp3") -> str:
+    try:
+        TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     return str(TTS_CACHE_DIR / f"{key}.{ext}")
 
 
@@ -315,8 +335,13 @@ def synthesize_tts(text: str, output_file: str, provider: str = None, voice_id: 
 def clear_cache():
     global _tts_cache
     _tts_cache = {}
+    if not TTS_CACHE_DIR.exists():
+        return
     for f in TTS_CACHE_DIR.iterdir():
-        f.unlink()
+        try:
+            f.unlink()
+        except OSError:
+            pass
 
 
 async def synthesize_tts_to_mulaw(text: str, output_file: str, persona: str = None) -> str:
