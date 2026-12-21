@@ -619,6 +619,19 @@ def test_dashboard_and_favicon(client):
     assert "svg" in favicon.headers["content-type"]
     root_icon = client.get("/favicon.ico")
     assert root_icon.status_code == 200
+    # PWA: manifest, service worker and icons
+    assert "manifest.webmanifest" in page.text
+    manifest = client.get("/dashboard/manifest.webmanifest")
+    assert manifest.status_code == 200
+    data = manifest.json()
+    assert data["start_url"] == "/dashboard/"
+    assert data["display"] == "standalone"
+    assert len(data["icons"]) >= 2
+    sw = client.get("/dashboard/sw.js")
+    assert sw.status_code == 200
+    assert "javascript" in sw.headers["content-type"]
+    for icon in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
+        assert client.get(f"/dashboard/{icon}").status_code == 200
 
 
 def test_reply_delay_looks_human(monkeypatch):

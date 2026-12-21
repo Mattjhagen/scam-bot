@@ -6,7 +6,12 @@
     <meta name="theme-color" content="#070b14">
     <title>ScamBot Console</title>
     <link rel="icon" type="image/svg+xml" href="/dashboard/favicon.svg">
-    <link rel="apple-touch-icon" href="/dashboard/favicon.svg">
+    <link rel="manifest" href="/dashboard/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/dashboard/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="ScamBot">
+    <meta name="mobile-web-app-capable" content="yes">
     <style>
         :root {
             --bg: #070b14;
@@ -231,6 +236,7 @@
         <div class="key-box">
             <input type="password" id="api-key" placeholder="API key (X-API-Key)" autocomplete="off">
             <button class="btn btn-sm" onclick="saveKey()">Save key</button>
+            <button class="btn btn-sm btn-ghost" id="alerts-btn" onclick="enableAlerts()" title="Browser notifications for new hits and conversations">Enable alerts</button>
         </div>
     </div>
 </header>
@@ -465,6 +471,81 @@ function saveKey() {
     localStorage.setItem('scambot_api_key', state.apiKey);
     showToast('API key saved');
     loadOverview();
+    if (typeof startAlertPolling === 'function') startAlertPolling(true);
+}
+
+// --- PWA alerts: notify on new tracked-link hits and new conversations ---
+const alerts = { timer: null };
+
+function alertsSupported() { return 'Notification' in window; }
+
+function updateAlertsButton() {
+    const btn = document.getElementById('alerts-btn');
+    if (!btn) return;
+    if (!alertsSupported()) { btn.textContent = 'Alerts not supported'; btn.disabled = true; return; }
+    if (Notification.permission === 'granted') btn.textContent = 'Alerts on';
+    else if (Notification.permission === 'denied') btn.textContent = 'Alerts blocked';
+    else btn.textContent = 'Enable alerts';
+}
+
+async function enableAlerts() {
+    if (!alertsSupported()) { showToast('This browser does not support notifications', 'error'); return; }
+    if (Notification.permission === 'default') await Notification.requestPermission();
+    updateAlertsButton();
+    if (Notification.permission === 'granted') {
+        showToast('Alerts on for new hits and conversations');
+        startAlertPolling(true);
+    } else if (Notification.permission === 'denied') {
+        showToast('Notifications are blocked in your browser settings', 'error');
+    } else {
+        showToast('Notifications were not allowed', 'error');
+    }
+}
+
+async function showAlert(title, body, tag) {
+    try {
+        if (!alertsSupported() || Notification.permission !== 'granted') return;
+        const options = { body: body, icon: '/dashboard/icon-192.png', badge: '/dashboard/icon-192.png', tag: tag || (title + '|' + body), renotify: true };
+        if ('serviceWorker' in navigator) {
+            const reg = await navigator.serviceWorker.getRegistration('/dashboard/');
+            if (reg && reg.showNotification) { await reg.showNotification(title, options); return; }
+        }
+        new Notification(title, options);
+    } catch (e) {}
+}
+
+async function pollAlerts() {
+    if (!state.apiKey || !alertsSupported() || Notification.permission !== 'granted') return;
+    try {
+        const stats = await api('/api/stats');
+        const snap = {
+            hits: stats.tracked_hits || 0,
+            conversations: stats.conversations || 0,
+            scams: stats.scam_conversations || 0,
+        };
+        const key = 'scambot_alert_snapshot';
+        let prev = null;
+        try { prev = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
+        if (prev) {
+            const newHits = snap.hits - (prev.hits || 0);
+            const newConvs = snap.conversations - (prev.conversations || 0);
+            const newScams = snap.scams - (prev.scams || 0);
+            if (newHits > 0) {
+                await showAlert('New tracked link hit', newHits + ' new open' + (newHits > 1 ? 's' : '') + ' on your photo links.', 'hits');
+            }
+            if (newConvs > 0) {
+                await showAlert(newScams > 0 ? 'New scam conversation' : 'New conversation', newConvs + ' new conversation' + (newConvs > 1 ? 's' : '') + ' in the honeypot inbox.', 'convs');
+            }
+        }
+        localStorage.setItem(key, JSON.stringify(snap));
+    } catch (e) {}
+}
+
+function startAlertPolling(reset) {
+    if (reset) { localStorage.removeItem('scambot_alert_snapshot'); }
+    if (alerts.timer) clearInterval(alerts.timer);
+    pollAlerts();
+    alerts.timer = setInterval(pollAlerts, 15000);
 }
 
 async function api(path, options) {
@@ -925,6 +1006,13 @@ document.getElementById('api-key').value = state.apiKey;
 document.getElementById('conv-modal').addEventListener('click', (e) => {
     if (e.target.id === 'conv-modal') closeModal();
 });
+updateAlertsButton();
+startAlertPolling(false);
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/dashboard/sw.js', { scope: '/dashboard/' }).catch(() => {});
+    });
+}
 loadOverview();
 </script>
 </body>
