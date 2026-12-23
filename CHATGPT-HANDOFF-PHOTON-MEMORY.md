@@ -1,9 +1,12 @@
 # PackieAI — Persistent Conversation Memory Handoff
 
 Date: 2026-12-23
-Status: Implemented and tested locally. **Not deployed. Waiting for approval.**
+Status: Implemented and tested locally. Committed on local branch
+`freebuff/packieai-persistent-memory` (commit `ab8e6c6`). **Not pushed, merged or
+deployed. Waiting for approval.**
 Checkpoint updated: 2026-12-23 (Git state, schema, API, dashboard, Twilio failures,
 repeated tests, production concurrency, authorization, premium-dashboard integration plan).
+Git checkpoint updated: 2026-12-23 (see section 9).
 
 ## 1. Audit summary
 
@@ -629,8 +632,8 @@ No integration, fetch, merge, pull or commit was done. This plan is for approval
 1. User approval is still required for any Git operations, integration or deployment.
 2. `freebuff/packieai-premium-dashboard` is currently unavailable locally/remotely;
    locate/fetch it before integration.
-3. Memory changes are still uncommitted and mixed with unrelated pre-existing changes
-   in several files; selective staging is required.
+3. Memory changes are now committed locally on `freebuff/packieai-persistent-memory`;
+   unrelated pre-existing changes remain uncommitted in the working tree. See section 9.
 4. The 3 local Twilio/public-host test failures remain in the default local test run;
    they are unrelated and pass with `PUBLIC_HOST=`; fix test-only or document.
 5. Fresh production DB backup is required before deploy.
@@ -639,3 +642,107 @@ No integration, fetch, merge, pull or commit was done. This plan is for approval
 7. Dashboard UI was not visually reviewed in a browser.
 8. Concurrency lock is in-process only; keep one uvicorn worker or add a shared lock
    before scaling out.
+
+# 9. Git Checkpoint Results (2026-12-23)
+
+## 9.1 Branch and commit
+
+- Base: `main` at `40f5039`.
+- Local feature branch created: `freebuff/packieai-persistent-memory`.
+- Implementation commit: `ab8e6c6` — `Add persistent Photon conversation memory and controls`.
+- This section is added in a follow-up documentation commit on the same branch.
+- No push, merge or deploy was done. The running production container was not touched.
+
+## 9.2 Backup created before staging
+
+- Path: `backups/git-checkpoint-20261223T230054Z/` (permissions restricted; untracked;
+  not committed).
+- Contents: `full-working-tree.patch` (all tracked changes at checkpoint),
+  `staged.patch`, `status.txt`, `HEAD.txt`, `branches.txt`, `changed-paths.txt`,
+  `files/` copies of all 20 modified/untracked source files at checkpoint,
+  `memory-only/` reconstructed memory-only versions of mixed files, and per-file
+  `.diff` / `.memory-only.diff` reviews.
+- The backup does not include `.env`, database backups, production data, credentials,
+  virtual environments or runtime artifacts.
+
+## 9.3 Staged and committed memory files (15)
+
+- `.env.example` (memory settings and comments only)
+- `CHATGPT-HANDOFF-PHOTON-MEMORY.md`
+- `conftest.py` (new-table test cleanup and test environment isolation)
+- `src/api/memory_routes.py` (new)
+- `src/api/synthetic_routes.py` (synthetic session memory routes and delete cleanup)
+- `src/config.py` (memory settings)
+- `src/core/log_redaction.py` (new)
+- `src/core/models.py` (5 additive memory tables)
+- `src/main.py` (memory router and log redaction only)
+- `src/memory/contact_memory.py` (project scoping, rolling segments, serialization)
+- `src/memory/policy.py` (new)
+- `src/messaging/agent.py` (memory-only changes: locks, project scope, dedupe, trusted
+  senders, photo delivery, masked logs; no phone-intel ingestion)
+- `src/static/index.html` (memory cards, inspector, probe/delete and retention JS only;
+  no synthetic-transparency UI changes)
+- `src/synthetic/persona_manager.py` (session memory only; no synthetic-transparency
+  fields)
+- `src/tests/test_photon_memory.py` (new)
+
+Mixed files were staged with memory-only blob versions. The working-tree files were
+left unchanged and still contain the unrelated changes.
+
+## 9.4 Unrelated pre-existing changes left uncommitted
+
+Whole files left unstaged:
+- `docs/SYNTHETIC_PERSONAS.md`
+- `src/core/database.py` (SQLite timeout)
+- `src/intelligence/phone_intel.py`
+- `src/tests/test_platform.py`
+- `src/tests/test_synthetic.py`
+
+Mixed files with only their unrelated hunks left unstaged:
+- `src/main.py` (phone-intel startup sync)
+- `src/messaging/agent.py` (phone-intel import and ingestion sync)
+- `src/synthetic/persona_manager.py` (synthetic transparency fields)
+- `src/static/index.html` (synthetic transparency UI and helpers)
+
+## 9.5 Secret and personal-data review of staged diff
+
+- Staged diff checked before commit: no credential/API key/token/password patterns,
+  no private keys, no database connection strings.
+- No real email addresses found. Long digit matches were only fake 555 test numbers in
+  `src/tests/test_photon_memory.py` (`+14025550188`, `415-555-0199`).
+- No `.env`, `.db`, SQLite file, backup, virtual environment, `__pycache__`, or runtime
+  artifact was staged. `.env.example` is the tracked template and contains only
+  non-secret memory defaults.
+- `git diff --cached --check` passed. Staging mixed files did not change working-tree
+  files.
+
+## 9.6 Tests run after commit
+
+- Working tree: `.venv/bin/python -m pytest -q src/tests/test_photon_memory.py
+  src/tests/test_memory.py src/tests/test_honeypot.py` -> **54 passed**.
+- Working tree: `.venv/bin/python -m pytest -q src/tests/test_synthetic.py` ->
+  **12 passed**.
+- Committed snapshot (`git archive ab8e6c6`, no unrelated working-tree changes):
+  the same four focused files -> **66 passed**.
+- Full suite was not rerun in this checkpoint. The previous full-suite result remains
+  205 passed, 2 skipped, 3 failed (the known Twilio `PUBLIC_HOST` test mismatch).
+
+## 9.7 Remaining uncommitted changes after checkpoint
+
+Branch: `freebuff/packieai-persistent-memory` (implementation commit `ab8e6c6`,
+plus this documentation commit).
+
+Modified unstaged files:
+- `docs/SYNTHETIC_PERSONAS.md`
+- `src/core/database.py`
+- `src/intelligence/phone_intel.py`
+- `src/main.py`
+- `src/messaging/agent.py`
+- `src/static/index.html`
+- `src/synthetic/persona_manager.py`
+- `src/tests/test_platform.py`
+- `src/tests/test_synthetic.py`
+
+Untracked files: only the intentionally untracked backup directory
+`backups/git-checkpoint-20261223T230054Z/`. No untracked memory implementation
+files remain. No staged changes are pending.
