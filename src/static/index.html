@@ -991,6 +991,7 @@
             </div>
         </div>
 
+        <p class="muted" style="margin:-2px 0 10px">Charts use up to 500 most recent conversations and their stored model scores. Metrics labeled all time come from the totals endpoint.</p>
         <div class="chart-grid">
             <div class="card chart-card cc-wide">
                 <div class="chart-head">
@@ -2680,6 +2681,20 @@ async function openCase(caseId) {
             '<h3>Reporting activity</h3>' + (c.reports.length ? '<table><thead><tr><th>Generated</th><th>File</th><th>SHA-256</th><th>Submitted to</th></tr></thead><tbody>' +
                 c.reports.map(r => '<tr><td>' + esc(fmtDate(r.generated_at)) + '</td><td>' + esc(r.filename) + '</td><td><code>' + esc((r.sha256 || '').slice(0, 20)) + '...</code></td><td>' + esc(r.submitted_to || 'not submitted') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No reports generated yet.</div>') +
             '<div class="row" style="margin:8px 0"><input class="search-box" id="case-submitted" placeholder="Log submission manually, e.g. IC3 complaint 123"><button class="btn btn-sm btn-ghost" onclick="logCaseSubmission(' + c.id + ')">Log submission (I sent it)</button></div>';
+        const steps = ['new', 'reviewing', 'active', 'awaiting_evidence', 'ready_for_reporting', 'reported', 'closed'];
+        let idx = steps.indexOf(c.status);
+        if (idx < 0) idx = 0;
+        const progress = '<div class="case-progress" aria-label="Case lifecycle">' + steps.map(function (s, i) {
+            const cls = i < idx ? 'done' : i === idx ? 'current' : '';
+            return '<span class="case-step ' + cls + '">' + esc(s.replace(/_/g, ' ')) + '</span>';
+        }).join('') + '</div>' +
+            '<p class="muted" style="margin-bottom:10px">Classification labels: <b>verified observation</b> = collected from the source · <b>AI assessment</b> = model analysis · <b>unverified</b> = not confirmed. Only verified observations are primary evidence.</p>';
+        const detailEl = document.getElementById('case-detail');
+        detailEl.insertAdjacentHTML('afterbegin', progress);
+        const actions = detailEl.querySelector('.row');
+        if (actions && !detailEl.querySelector('[data-case-export-note]')) {
+            actions.insertAdjacentHTML('beforeend', '<span class="muted" data-case-export-note>Export bundles include manifest and chain-of-custody files.</span>');
+        }
     } catch (err) { showToast(err.message, 'error'); }
 }
 
@@ -4245,10 +4260,10 @@ function buildSearchItems(query) {
             }
         });
         (PACKIE.index.numbers || []).forEach(function (n) {
-            const hay = [n.phone_number, n.name, n.scam_type, n.type].filter(Boolean).join(' ').toLowerCase();
+            const hay = [n.phone_number, n.caller_name, n.scam_type].filter(Boolean).join(' ').toLowerCase();
             if (hay.includes(q)) {
                 items.push({
-                    kind: 'number', icon: 'phone', title: n.phone_number || n.name || 'Scam number', sub: [n.name, n.scam_type].filter(Boolean).join(' · ') || 'Known scam number',
+                    kind: 'number', icon: 'phone', title: n.phone_number || n.caller_name || 'Scam number', sub: [n.caller_name, n.scam_type].filter(Boolean).join(' · ') || 'Known scam number',
                     group: 'Scam Numbers', score: 1,
                     run: function () {
                         showTab('scam-numbers');
@@ -4541,12 +4556,15 @@ async function loadOverview() {
     }).length;
     const activePersonas = personas.filter(function (p) { return p.is_active; }).length;
 
-    setText('st-conversations', filtered.length);
-    setText('st-conversations-sub', 'in ' + rangeLabel());
-    setText('st-scams', scamConvs.length);
-    setText('st-scams-sub', filtered.length ? Math.round((scamConvs.length / filtered.length) * 100) + '% of conversations in range' : 'no conversations in range');
+    const allTimeStats = range === 'all' && stats;
+    const convCount = allTimeStats ? stats.conversations : filtered.length;
+    const scamCount = allTimeStats ? stats.scam_conversations : scamConvs.length;
+    setText('st-conversations', convCount);
+    setText('st-conversations-sub', allTimeStats ? 'all time' : 'in ' + rangeLabel() + ' · from up to 500 most recent');
+    setText('st-scams', scamCount);
+    setText('st-scams-sub', convCount ? Math.round((scamCount / convCount) * 100) + '% of conversations ' + (allTimeStats ? 'all time' : 'in range') : 'no conversations in range');
     setText('st-cases', openHighRisk);
-    setText('st-cases-sub', 'high or urgent, still open');
+    setText('st-cases-sub', 'high or urgent, still open · from up to 200 recent cases');
     setText('st-intel', stats ? stats.intel_entities : '-');
     setText('st-hits', stats ? (range === 'all' ? stats.tracked_hits : rangeHits) : '-');
     setText('st-hits-sub', range === 'all' ? 'recorded tracked-link opens, all time' : 'tracked-link opens on conversations in range');
@@ -4605,46 +4623,53 @@ function buildActivityBuckets(convs, range) {
     const buckets = [];
     function dayKey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
     function monthKey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
-    function addDaily(start, end) {
-        const cur = new Date(start); cur.setHours(0, 0, 0, 0);
-        while (cur.getTime() <= end.getTime() && buckets.length < 92) {
-            buckets.push({ key: dayKey(cur), label: cur.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), ts: cur.getTime(), count: 0 });
-            cur.setDate(cur.getDate() + 1);
-        }
+    const win = overviewWindow();
+    const dates = convs.map(function (c) { return c.last_message_at ? new Date(c.last_message_at) : null; }).filter(Boolean);
+    const dateMs = dates.map(function (d) { return d.getTime(); });
+    const minT = dateMs.length ? Math.min.apply(null, dateMs) : now.getTime();
+    const maxT = dateMs.length ? Math.max.apply(null, dateMs) : now.getTime();
+    let startMs, endMs;
+    if (range === 'all') {
+        startMs = minT; endMs = maxT;
+    } else {
+        startMs = win.start === -Infinity ? minT : win.start;
+        endMs = win.end === Infinity ? now.getTime() : Math.min(win.end, now.getTime());
+        if (range !== 'custom') endMs = now.getTime();
+        if (endMs < startMs) endMs = startMs;
     }
-    function addHourly(hours) {
-        const cur = new Date(now.getTime() - (hours - 1) * 3600000); cur.setMinutes(0, 0, 0);
-        for (let i = 0; i < hours; i++) {
+    const spanMs = endMs - startMs;
+    const spanDays = spanMs / 86400000;
+    function addHourly(from, to) {
+        const cur = new Date(from); cur.setMinutes(0, 0, 0);
+        while (cur.getTime() <= to && buckets.length < 72) {
             buckets.push({ key: dayKey(cur) + 'T' + String(cur.getHours()).padStart(2, '0'), label: cur.toLocaleTimeString(undefined, { hour: 'numeric' }), ts: cur.getTime(), count: 0 });
             cur.setHours(cur.getHours() + 1);
         }
     }
-    function addMonthly(start, end) {
-        const cur = new Date(start.getFullYear(), start.getMonth(), 1);
-        while (cur.getTime() <= end.getTime() && buckets.length < 60) {
+    function addDaily(from, to) {
+        const cur = new Date(from); cur.setHours(0, 0, 0, 0);
+        const last = new Date(to); last.setHours(0, 0, 0, 0);
+        while (cur.getTime() <= last.getTime() && buckets.length < 92) {
+            buckets.push({ key: dayKey(cur), label: cur.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), ts: cur.getTime(), count: 0 });
+            cur.setDate(cur.getDate() + 1);
+        }
+    }
+    function addMonthly(from, to) {
+        const cur = new Date(from.getFullYear(), from.getMonth(), 1);
+        const last = new Date(to.getFullYear(), to.getMonth(), 1);
+        while (cur.getTime() <= last.getTime() && buckets.length < 60) {
             buckets.push({ key: monthKey(cur), label: cur.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }), ts: cur.getTime(), count: 0 });
             cur.setMonth(cur.getMonth() + 1);
         }
     }
-    if (range === '24h' || range === 'today') {
-        addHourly(24);
-    } else if (range === '7d') {
-        addDaily(new Date(now.getTime() - 6 * 86400000), now);
-    } else if (range === '30d') {
-        addDaily(new Date(now.getTime() - 29 * 86400000), now);
-    } else {
-        const dates = convs.map(function (c) { return c.last_message_at ? new Date(c.last_message_at) : null; }).filter(Boolean);
-        if (!dates.length) return buckets;
-        const min = new Date(Math.min.apply(null, dates.map(function (d) { return d.getTime(); })));
-        const max = new Date(Math.max.apply(null, dates.map(function (d) { return d.getTime(); })));
-        const spanDays = Math.max(1, (max - min) / 86400000);
-        if (spanDays <= 62) addDaily(min, max); else addMonthly(min, max);
-        if (!buckets.length) addDaily(min, max);
-    }
+    if (spanMs <= 2 * 86400000) addHourly(startMs, endMs);
+    else if (spanDays <= 62) addDaily(startMs, endMs);
+    else addMonthly(new Date(startMs), new Date(endMs));
+    if (!buckets.length) return buckets;
     const index = {};
     buckets.forEach(function (b, i) { index[b.key] = i; });
-    const useHour = range === '24h' || range === 'today';
-    const useMonth = buckets.length && buckets[0].key.length === 7;
+    const useHour = buckets[0].key.includes('T');
+    const useMonth = buckets[0].key.length === 7;
     convs.forEach(function (c) {
         if (!c.last_message_at) return;
         const d = new Date(c.last_message_at);
@@ -5477,14 +5502,19 @@ async function loadIntegrations() {
         env: twilio ? twilio.env_vars : []
     });
     const activeAi = ai && ai.active;
+    const envAi = ai && ai.env_fallback;
+    const envAiReady = !!(envAi && envAi.api_key_configured);
+    let aiDetail;
+    if (!ai) aiDetail = 'Could not load AI settings.';
+    else if (activeAi) aiDetail = 'Active: ' + (activeAi.name || activeAi.provider) + ' · ' + (activeAi.provider || '') + ' · ' + (activeAi.model || 'no model set');
+    else if (envAiReady) aiDetail = 'No database provider active. Environment fallback is set: ' + (envAi.model || 'model not set') + ' at ' + (envAi.base_url || 'default OpenAI URL') + ' · key ' + (envAi.api_key_masked || 'set') + '.';
+    else aiDetail = 'No database provider active and OPENAI_API_KEY is not set. Set a provider in Settings or add the env key.';
     cards.push({
         name: 'AI provider', icon: 'sparkles',
-        state: activeAi || (ai && ai.env_fallback && ai.env_fallback.configured) ? 'ok' : 'bad',
-        badge: activeAi ? 'Configured' : (ai && ai.env_fallback ? 'Env fallback' : 'Not set'),
-        badgeClass: activeAi || (ai && ai.env_fallback) ? 'badge-safe' : 'badge-scam',
-        detail: activeAi
-            ? 'Active: ' + (activeAi.name || activeAi.provider) + ' · ' + (activeAi.provider || '') + ' · ' + (activeAi.model || 'no model set')
-            : (ai ? (ai.env_fallback && (ai.env_fallback.summary || ai.env_fallback.detail) || 'No database provider active; check environment fallback.') : 'Could not load AI settings.'),
+        state: activeAi || envAiReady ? 'ok' : 'bad',
+        badge: activeAi ? 'Configured' : (envAiReady ? 'Env fallback' : 'Not set'),
+        badgeClass: activeAi || envAiReady ? 'badge-safe' : 'badge-scam',
+        detail: aiDetail,
         meta: 'Last successful AI call is not recorded by the API · last conversation: ' + (latestConv ? fmtDate(latestConv.last_message_at) : 'none')
     });
     cards.push({
@@ -5535,34 +5565,6 @@ async function loadIntegrations() {
     });
     grid.innerHTML = cards.map(healthCard).join('');
     refreshIntegrationsPill();
-}
-
-/* ============================================================
-   Cases: add lifecycle steps and evidence labels after render
-   ============================================================ */
-const _baseOpenCase = openCase;
-async function openCase(caseId) {
-    await _baseOpenCase(caseId);
-    const detail = document.getElementById('case-detail');
-    if (!detail) return;
-    const c = window._openCase;
-    if (!c) return;
-    const steps = ['new', 'reviewing', 'active', 'awaiting_evidence', 'ready_for_reporting', 'reported', 'closed'];
-    let idx = steps.indexOf(c.status);
-    if (idx < 0) idx = 0;
-    const progress = '<div class="case-progress" aria-label="Case lifecycle">' + steps.map(function (s, i) {
-        const cls = i < idx ? 'done' : i === idx ? 'current' : '';
-        return '<span class="case-step ' + cls + '">' + esc(s.replace(/_/g, ' ')) + '</span>';
-    }).join('') + '</div>' +
-        '<p class="muted" style="margin-bottom:10px">Classification labels: <b>verified observation</b> = collected from the source · <b>AI assessment</b> = model analysis · <b>unverified</b> = not confirmed. Only verified observations are primary evidence.</p>';
-    detail.insertAdjacentHTML('afterbegin', progress);
-    if (c.id) {
-        // keep case export / status controls fully available
-        const actions = detail.querySelector('.row');
-        if (actions && !detail.querySelector('[data-case-export-note]')) {
-            actions.insertAdjacentHTML('beforeend', '<span class="muted" data-case-export-note>Export bundles include manifest and chain-of-custody files.</span>');
-        }
-    }
 }
 
 /* ============================================================

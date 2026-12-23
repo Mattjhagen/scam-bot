@@ -197,6 +197,7 @@ def _conversation_summary(db: Session, conv: Conversation) -> dict:
         "intel_count": intel_count,
         "tracked_hits": hit_count,
         "last_message_preview": ((last.text or "")[:140] if last else ""),
+        "notes": (conv.metadata_json or {}).get("admin_notes", ""),
     }
 
 

@@ -58,6 +58,35 @@ Kept unchanged on purpose (internal names, not product branding):
 - Redis key prefixes `scambot:rate_limit:*`, temp TTS cache path `/tmp/scambot_tts_cache`, repository URL and file names.
 - Browser storage: the console now saves the API key under `packieai_api_key` and alert snapshots under `packieai_alert_snapshot`. It still reads the legacy `scambot_api_key` key when the new key is missing, so existing users stay signed in.
 
+## 2c. API support check (what each new control uses)
+
+Checked every new control and chart against the backend routes and response fields.
+
+| UI feature | Backend source | Status |
+| --- | --- | --- |
+| Overview KPIs | `GET /api/stats`, `GET /api/conversations?limit=500`, `GET /api/cases?limit=200`, `GET /api/personas` | Supported. All-time conversation and scam counts use `/api/stats` totals. Range counts and charts use up to 500 most recent conversations; case KPI uses up to 200 recent cases. Both limits are stated in the UI. |
+| Activity chart, severity strip, channels, scam categories | Fields on the conversation list: `last_message_at`, `scam_score`, `is_scam`, `scam_type`, `channel` | Supported. Chart buckets now use the same time window as the KPI filter. Severity thresholds (75/50/25%) are shown in the card. |
+| Recent conversations and cases | Conversation and case list fields (`peer_handle`, `persona_key`, `tracked_hits`, `evidence_count`, `updated_at`, ...) | Supported. |
+| Inbox list, filters, search | `GET /api/conversations?limit=300` fields `channel`, `is_scam`, `mode`, `status`, `persona_key`, `scam_type`, `last_message_preview` | Supported. |
+| Inbox thread, identifier mask, message search | `GET /api/conversations/{id}` (`messages[].direction/text/content_type/created_at`) | Supported. Masking is client-side only; the API still returns the full handle. |
+| Inbox persona, mode, status, scam flag | `PATCH /api/conversations/{id}` | Supported. |
+| Inbox analyst notes | `PATCH /api/conversations/{id}` with `notes`; reads `notes` | Fixed: the backend stored notes in `metadata_json.admin_notes` but did not return them. The conversation summary now returns `notes`, so saved notes reload in the panel. |
+| Inbox contact profile | `GET /api/contacts?q=<handle>`, `GET /api/contacts/{id}` (`platform`, `classification`, `message_count`, `case`) | Supported. Match depends on the handle matching phone or display name. |
+| Inbox evidence count | `GET /api/evidence?conversation_id=<id>&limit=50` (`total`) | Supported. |
+| Attach conversation to case | `POST /api/cases/{id}/conversations` with `conversation_id` | Supported. The backend also attaches unattached evidence to the case. |
+| Conversation downloads | `/transcript.txt`, `/audio`, `/bundle.zip` | Supported. |
+| Live Event Stream | 10-second polling of conversations (100), cases (50), security events (30) | Supported as polling only. No WebSocket exists. Events are detected from stored changes: new conversations, message count changes, classification changes, tracked-hit increases, case updates and new security events. The UI says message direction is not available and that this is not a push stream. |
+| Live stream event types, channels, severity | Client-side filters over the polled events | Supported. Channel filter mirrors the inbox (`imessage`, `whatsapp`, `sms`). |
+| Public Live Feed | `GET/POST/PATCH/DELETE /api/showcase`, `POST /api/showcase/{id}/refresh` | Supported. |
+| Integration Health cards | `GET /api/integrations` (keys `llm`, `photon`, `twilio`, `tts`, `stt`, `tracking`), `/health`, `/api/security/overview` (`events_24h.invalid_webhook_signature`), `/api/security/events?limit=1`, `/api/auth/me`, `/api/settings/ai`, `/api/calls?limit=1`, `/api/stats` | Mostly supported. Fixed the AI provider card: it now reads `env_fallback.api_key_configured/base_url/model/api_key_masked`, which the API returns. The card states where last activity is not tracked. Configured status is configuration only, not a live probe. |
+| Header health pill | `/health` (`status`, `database`) | Supported. |
+| Notifications | Conversations (8), cases (6), security events (8) | Supported. It is a merged recent-activity list, not server-side read/unread state. Unread count is derived from `localStorage.packieai_notif_seen`. |
+| Global search and command palette | Pages, quick actions, conversations (300), scam numbers (500), cases (200) | Supported. Fixed number results to use `caller_name` (the API field) instead of `name`. Notifications and search are client-side over fetched lists. |
+| Table sorting | Client-side on rendered rows | Supported. |
+| Cases lifecycle steps and labels | `GET /api/cases/{id}` (`status`, detail fields) | Fixed: the previous wrapper redefined `openCase` and called itself. The steps are now added inside the single `openCase` function. |
+
+Limits to keep in mind: there are no server-side time-series, analytics or unread-count endpoints. Charts, filters and notifications are computed in the browser from the list endpoints above. The list endpoints return at most 500 rows and are capped as stated in the UI.
+
 ## 3. Route / page mapping
 
 Every old tab still exists as the same `.tab-content` element ID, so all existing handlers still work.

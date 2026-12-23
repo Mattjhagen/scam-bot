@@ -668,6 +668,8 @@ def test_conversation_detail_patch_and_bundle(client, monkeypatch):
     assert patched.status_code == 200
     assert patched.json()["persona_key"] == "eccentric_grandma"
     assert patched.json()["status"] == "closed"
+    assert patched.json()["notes"] == "reported to FTC"
+    assert client.get(f"/api/conversations/{conv_id}", headers=API_HEADERS).json()["notes"] == "reported to FTC"
 
     bad = client.patch(f"/api/conversations/{conv_id}", json={"persona_key": "nope"}, headers=API_HEADERS)
     assert bad.status_code == 400
