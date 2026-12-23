@@ -11,6 +11,8 @@ os.environ.setdefault("SEND_SMS_NOTES", "false")
 os.environ.setdefault("RECORD_CALLS", "false")
 os.environ.setdefault("API_KEY", "test-api-key")
 os.environ.setdefault("TWILIO_AUTH_TOKEN", "test_twilio_token")
+os.environ.setdefault("CF_ACCESS_TEAM_DOMAIN", "")
+os.environ.setdefault("CF_ACCESS_AUD", "")
 
 
 def _ensure_test_dirs():
@@ -40,13 +42,19 @@ def pytest_runtest_teardown(item, nextitem):
         User, CallRecord, ScamReport, ScamNumber, Notification, UserNote,
         Persona, Conversation, ConversationMessage, IntelEntity, TrackedLink, TrackedHit, WebhookEvent, SecurityEvent,
         DistributionAttribution, DistributionScript, DistributionCampaign, DistributionOpportunity,
-        PublicShowcase,
+        PublicShowcase, ProcessedMessage, TrustedSender, MemoryRetentionPolicy, SyntheticSessionMemory,
+        MemorySummarySegment,
     )
     from src.core.security import reset_rate_limits
     reset_rate_limits()
     from src.messaging.personas import seed_personas
     db = SessionLocal()
     try:
+        db.query(ProcessedMessage).delete()
+        db.query(TrustedSender).delete()
+        db.query(MemoryRetentionPolicy).delete()
+        db.query(SyntheticSessionMemory).delete()
+        db.query(MemorySummarySegment).delete()
         db.query(PublicShowcase).delete()
         db.query(DistributionAttribution).delete()
         db.query(DistributionScript).delete()

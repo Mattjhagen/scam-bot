@@ -131,8 +131,17 @@ class _Settings:
         self.MEMORY_HISTORY_SCAN = int(os.getenv("MEMORY_HISTORY_SCAN", "400"))
         self.MEMORY_MAX_FACTS = int(os.getenv("MEMORY_MAX_FACTS", "80"))
         self.MEMORY_SUMMARY_ITEMS = int(os.getenv("MEMORY_SUMMARY_ITEMS", "8"))
+        self.MEMORY_SEGMENT_MESSAGES = int(os.getenv("MEMORY_SEGMENT_MESSAGES", "20"))
+        self.MEMORY_ROLLING_SEGMENTS = int(os.getenv("MEMORY_ROLLING_SEGMENTS", "8"))
+        # Memory data retention (0 = keep forever). Can be overridden from the dashboard.
+        self.MEMORY_MESSAGE_RETENTION_DAYS = int(os.getenv("MEMORY_MESSAGE_RETENTION_DAYS", "0"))
+        self.MEMORY_FACT_RETENTION_DAYS = int(os.getenv("MEMORY_FACT_RETENTION_DAYS", "0"))
         self.HONEYPOT_DUPLICATE_WINDOW_SECONDS = int(os.getenv("HONEYPOT_DUPLICATE_WINDOW_SECONDS", "90"))
         self.REPLY_MAX_TRIES = int(os.getenv("REPLY_MAX_TRIES", "2"))
+        # Image delivery: auto = native Photon attachment when the client supports it,
+        # link = tracked link text, native = native attachment only.
+        self.PHOTON_IMAGE_DELIVERY = os.getenv("PHOTON_IMAGE_DELIVERY", "auto").strip().lower()
+        self.LOG_MASK_PHONE_NUMBERS = os.getenv("LOG_MASK_PHONE_NUMBERS", "true").lower() == "true"
 
         # Cloudflare Access (email one-time code gate for the dashboard / API)
         self.CF_ACCESS_TEAM_DOMAIN = os.getenv("CF_ACCESS_TEAM_DOMAIN", "").strip().rstrip("/")

@@ -534,6 +534,20 @@ class MemoryFact(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class MemorySummarySegment(Base):
+    """Rolling summary segment. Older messages are summarised into compact segments."""
+    __tablename__ = "memory_summary_segments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=False, index=True)
+    start_message_id = Column(Integer, nullable=True)
+    end_message_id = Column(Integer, nullable=True)
+    message_count = Column(Integer, default=0)
+    summary = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class ScamClassification(Base):
     """One classification snapshot for a contact. Older rows stay for history."""
     __tablename__ = "scam_classifications"
@@ -547,6 +561,67 @@ class ScamClassification(Base):
     is_current = Column(Boolean, default=True, index=True)
     label = Column(String(40), default="unclassified")
     created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ProcessedMessage(Base):
+    """Durable inbound message dedupe key (concurrency-safe across workers and restarts)."""
+    __tablename__ = "processed_messages"
+    __table_args__ = (
+        UniqueConstraint("channel", "project_id", "external_id", name="uq_processed_message_identity"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    channel = Column(String(30), nullable=False, default="imessage")
+    project_id = Column(String(120), nullable=False, default="")
+    external_id = Column(String(200), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class TrustedSender(Base):
+    """Configurable trusted sender identifiers managed from the authenticated dashboard."""
+    __tablename__ = "trusted_senders"
+    __table_args__ = (
+        UniqueConstraint("normalized_identifier", "platform", "project_id", name="uq_trusted_sender"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    identifier = Column(String(200), nullable=False)
+    normalized_identifier = Column(String(200), nullable=False, index=True)
+    platform = Column(String(30), nullable=False, default="*")
+    project_id = Column(String(120), nullable=False, default="")
+    label = Column(String(200), nullable=True)
+    enabled = Column(Boolean, default=True)
+    created_by = Column(String(120), default="dashboard")
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class MemoryRetentionPolicy(Base):
+    """Single-row runtime override for configurable memory retention (0 days = keep forever)."""
+    __tablename__ = "memory_retention_policies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    message_retention_days = Column(Integer, default=0)
+    fact_retention_days = Column(Integer, default=0)
+    deletion_enabled = Column(Boolean, default=True)
+    updated_by = Column(String(120), default="dashboard")
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class SyntheticSessionMemory(Base):
+    """Durable persona state and remembered facts for an authorized simulation session."""
+    __tablename__ = "synthetic_session_memories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("synthetic_test_sessions.id"), unique=True, nullable=False, index=True)
+    persona_id = Column(Integer, ForeignKey("synthetic_personas.id"), nullable=False, index=True)
+    persona_key = Column(String(120), nullable=True)
+    summary = Column(Text, nullable=True)
+    facts_json = Column(JSON, default=list)
+    state_json = Column(JSON, default=dict)
+    turn_count = Column(Integer, default=0)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
