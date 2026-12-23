@@ -261,3 +261,14 @@ Workaround, local preview only (files under `/tmp`, nothing committed, productio
 - Earlier UI handoff: `CHATGPT-HANDOFF-PACKIEAI-UI.md`.
 - Local preview: running on port 3000 through the `/tmp` proxy; demo API key `rc-api-key`.
 - Next action: owner reviews and approves. Then push the branch, merge, and run the R510 deploy commands from the RC1 handoff.
+
+## 10. Published static preview for ChatGPT
+
+URL: **https://packieai-rc1-preview-8jlew9-preview.freebuff.site/**
+
+- This is a public, read-only static snapshot of the PackieAI Console with demo data. It is hosted with Freebuff Sites on Cloudflare.
+- It contains all 21 pages in dark and light themes (42 pages). Sidebar links and the "Light theme" / "Dark theme" link at the bottom right work.
+- It runs no Python backend. Buttons that change data, search, forms and API calls are inactive. The live FastAPI app and its real data stay on the R510 and were not published.
+- Verified live: root and all 42 pages return 200; no console errors or failed requests; sidebar navigation, theme switching, light inbox thread (2 messages) and favicon work; layout has no desktop horizontal overflow.
+- Source for the preview build is `scam-bot/preview-site/` (ignored by Git). Site ID: `2379b426-3736-45ad-a56e-bd267350b9c2` (preview environment only; production site is not published).
+- Preview deployment is separate from the app release. It does not push, merge or deploy the RC1 branch.
