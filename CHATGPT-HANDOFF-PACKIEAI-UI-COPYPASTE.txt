@@ -1,0 +1,79 @@
+You are helping with the PackieAI Console UI redesign in the GitHub repo Mattjhagen/scam-bot. Read this handoff fully before you propose or make changes. Do not deploy, push, or change stored data unless the user asks.
+
+STATUS
+- Branch: freebuff/packieai-premium-dashboard (local commits only; not pushed, not deployed).
+- Base: main at 40f5039.
+- Commits:
+  1. 33bd513 Redesign dashboard as premium PackieAI security console
+  2. 8425a07 Make PackieAI the permanent product name
+  3. abd2e5f Fix UI/API mismatches found in support audit
+- Full handoff file in repo: CHATGPT-HANDOFF-PACKIEAI-UI.md
+- Screenshots in repo: docs/ui-redesign/ (overview-desktop, inbox-desktop, live-operations-desktop, integrations-setup, command-palette, overview-mobile, mobile-navigation, overview-light).
+
+ARCHITECTURE (verify before adding controls or charts)
+- The console is one static file: src/static/index.html, served by FastAPI at /dashboard with StaticFiles. There is no frontend framework, bundler or build step. Stay on plain HTML/CSS/JS unless the user asks otherwise.
+- Backend: FastAPI + SQLAlchemy in src/. Auth: X-API-Key header plus optional Cloudflare Access email gate. Photon webhook, Twilio routes, webhook signature checks and Cloudflare Access middleware were not changed.
+- No WebSocket or server push exists. No backend endpoint exists for time-series aggregation, unread counts, message delivery status, or last-successful provider probes.
+- PWA files: src/static/manifest.webmanifest, src/static/sw.js (cache name packieai-shell-v2).
+- The new UI is an appended "PackieAI premium console layer" in the same script. Old page IDs and most legacy functions are kept, and some functions are intentionally overridden (showTab, loadOverview, loadConversations, renderConversations, loadIntegrations, saveKey, clearApiKey, updateAlertsButton). Do not create a second function that redefines one of these without checking for recursion.
+
+WHAT THE REDESIGN INCLUDES
+- Left sidebar: 5 collapsible groups, 21 pages, icon-only collapse mode, mobile drawer, remembered state.
+- Command bar: breadcrumbs, global search, Cmd/Ctrl+K palette, merged notifications, /health pill, integrations pill, quick actions, account menu, theme switch.
+- API key input moved out of the header into Settings (#settings-api-key).
+- Overview: 7 KPIs, date ranges (Today, 24h, 7d, 30d, All time, Custom), activity area chart, severity strip, channel bars, scam category bars, recent conversations, recent cases. Uses GET /api/stats, /api/conversations?limit=500, /api/cases?limit=200, /api/personas. All-time conversation and scam counts use /api/stats totals; chart and range counts use up to 500 recent conversations; case KPI uses up to 200 recent cases. Severity thresholds: Critical >=75%, High >=50%, Medium >=25% on the stored model score.
+- Inbox: three panels (list with filters + search; thread with message search + downloads; context panel with risk, persona switch, contact profile, extracted intel, tracked links, case attach, evidence count, mode/status/scam controls, analyst notes). Identifiers are masked by default and revealed for the session. Masking is visual only; the API still returns the handle.
+  - PATCH /api/conversations/{id} supports persona_key, mode (honeypot|trusted), status (active|closed), is_scam, notes. Conversation summary now returns notes (from metadata_json.admin_notes).
+  - Attach to case: POST /api/cases/{id}/conversations with conversation_id.
+- Live Operations (page id showcase): Live Event Stream from 10-second polling of /api/conversations?limit=100, /api/cases?limit=50, /api/security/events?limit=30, with pause, autoscroll, search and kind/channel/severity filters. Events are detected from stored changes: new conversations, message count changes, classification changes, tracked-hit increases, case updates, new security events. It is polling, not push. Public Live Feed approval queue stays below.
+- Integrations & Setup: 9 health cards built from /api/integrations (keys llm, photon, twilio, tts, stt, tracking), /health, /api/security/overview (events_24h.invalid_webhook_signature), /api/security/events?limit=1, /api/auth/me, /api/settings/ai, /api/calls?limit=1, /api/stats. "Configured" is configuration state, not a live probe. Last activity is shown where recorded, otherwise "Not tracked". AI card reads env_fallback.api_key_configured, base_url, model, api_key_masked.
+- Cases: existing workspace kept; lifecycle steps (new, reviewing, active, awaiting_evidence, ready_for_reporting, reported, closed) and classification legend added inside openCase.
+- Shared components: badges, chips, toasts, skeletons, empty/error states, custom async confirmAction dialog (replaces 12 native confirm() calls), sortable tables (client-side, resets on refresh), responsive breakpoints, reduced-motion support, light mode.
+
+PRODUCT NAMING
+- PackieAI is the permanent product name in all user-facing places: console UI, manifest, PWA, API docs title, "/" and "/health" service field ("PackieAI"), voice greeting, trusted reply, notifications, transcript headers, transcript filename prefix packieai_transcript_, docs and deploy text. The console page contains no "ScamBot".
+- Internal names kept for compatibility: Python package scambot, logger names/log prefix [scambot], env var SCAMBOT_TEST_MODE, Docker service scam-bot, Docker user/volume scambot, systemd unit scambot.service, path /opt/scambot, Redis keys, temp TTS cache path, repo URL.
+- Browser storage: API key saved as packieai_api_key with fallback read of scambot_api_key; alert snapshot packieai_alert_snapshot; theme packieai_theme; inbox seen packieai_inbox_seen; notifications seen packieai_notif_seen; nav prefs packieai_nav_groups and packieai_sidebar_collapsed.
+
+API SUPPORT BOUNDARIES (important)
+- Everything shown is computed from existing API list/detail endpoints or /api/stats. No fabricated data, no mock in app code.
+- There are no server-side analytics, time-series, unread-count or last-probe endpoints. Charts, notifications and global search are browser-side over fetched lists.
+- Caps: overview uses up to 500 conversations and 200 cases; inbox/global search use 300 conversations; scam number search uses 500. These caps are stated in the UI.
+- Live stream cannot show message direction (list endpoint does not expose it); it shows "message activity".
+- Unread badge and notification badge are derived from localStorage timestamps, not server state.
+- Table sorting is in-memory per render.
+
+FIXES ALREADY MADE IN THE AUDIT
+- Removed a recursive openCase wrapper; lifecycle steps now live in the single openCase.
+- Backend conversation summary returns notes so analyst notes persist visibly.
+- AI health card reads the real env_fallback fields.
+- Number search uses caller_name.
+- Overview activity buckets use the same window as the KPI filter; all-time uses /api/stats totals.
+
+TESTING
+- New tests: src/tests/test_dashboard_ui.py (12 tests: branding and no ScamBot in page, no header credential, nav mapping/order, command bar, overview, inbox, live ops, integration health, confirm dialog, reduced motion/responsive, no external deps, JS syntax via Node, /health service name).
+- Latest full suite: 204 passed, 2 skipped, 2 failed. Both failures need ffmpeg, which is missing in the test VM: test_security_and_audio.py::test_synthesize_tts_to_mulaw_format and ::test_tts_cache_mulaw_not_confused_with_mp3.
+- test_memory.py::test_contact_isolation is order-dependent: passes alone, sometimes fails in the full run.
+- Playwright checks (Chromium, mocked API responses) passed earlier: no page errors, inbox filtering/masking/reveal/thread search, Ctrl+K palette, live polling detected a new conversation, 9 health cards, confirm cancel, 1440px no hamburger, 390px no horizontal overflow, mobile drawer, light mode overview. These were run before the audit fixes and were not rerun after them.
+- A local .venv is not committed; install requirements from the repo only when you need to run tests. Python tests need fastapi, sqlalchemy, pytest, pytest-asyncio, httpx, phonenumbers, redis, python-multipart, python-dotenv, pyjwt, cryptography, reportlab, openai, twilio, gTTS, edge-tts, pydub, soundfile, numpy, uvicorn, faster-whisper, ffmpeg-python.
+
+KNOWN LIMITATIONS / OPTIONAL NEXT WORK
+- No WebSocket/SSE event push; add only if the user asks for backend work.
+- No server-side time-series endpoint; overview aggregates in the browser.
+- No server-side pagination for conversations, cases, evidence, security events.
+- API key remains in localStorage (existing design); moving it to a server session/HTTP-only cookie is a backend change and was out of scope.
+- Light mode was only visually checked on Overview. Scam Report Form and Settings pages use the legacy layout restyled by the shared design language.
+- Playwright checks are ad hoc, not in CI.
+
+DEPLOYMENT (ONLY WITH EXPLICIT USER APPROVAL)
+1. Merge or fast-forward the branch into the deploy branch used by scam.packieai.help.
+2. Rebuild/restart the existing container or service per deploy/README.md (Docker service name is still scam-bot for compatibility).
+3. No env vars, secrets, migrations, volumes or DNS changes are needed.
+4. Open /dashboard/ with a valid API key. The service worker cache name changed to packieai-shell-v2; reload or clear site data if an old shell persists.
+5. Check /health, the dashboard gate, Inbox, Live Operations and Integrations & Setup on the live host.
+Rollback: revert the merge commit, or restore src/static/index.html, src/static/manifest.webmanifest and src/static/sw.js from main, then rebuild/restart. Do not delete Docker volumes or the database. No schema or stored data was changed.
+
+HOW TO RESPOND
+- Before adding any new control or visualization, check the real backend route and response fields in src/api/. State clearly when data is not available instead of inventing values.
+- Keep changes on plain HTML/CSS/JS and preserve old page IDs/handlers.
+- Report what you changed, what you tested, and what you could not check.

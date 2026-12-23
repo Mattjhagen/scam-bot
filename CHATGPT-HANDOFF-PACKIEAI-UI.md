@@ -128,7 +128,7 @@ Deep links work with `#<page-id>` (for example `/dashboard/#inbox`).
 | `docs/ui-redesign/*.png` | Screenshots of the redesigned console. |
 | `CHATGPT-HANDOFF-PACKIEAI-UI.md` | This document. |
 
-No backend files, auth files, Docker files, credentials or data files were changed. No packages or CDN dependencies were added to the frontend.
+No auth, Docker, credential or data files were changed by the UI redesign. After the API support check, small additive backend edits were made: `src/api/admin_routes.py` now returns the saved `notes` field on conversation data, and product-name strings changed in `src/main.py`, `src/api/routes.py`, `src/api/admin_routes.py`, `src/messaging/agent.py`, `src/core/notifier.py`, `src/config.py`, plus the guard label in `src/memory/response_validator.py`. No packages or CDN dependencies were added to the frontend.
 
 ## 5. Dependencies added
 
@@ -164,7 +164,7 @@ Captured in a real browser against the static page with intercepted API response
   - Integration health rendered 9 cards with real activity fields.
   - Confirmation dialog returned `false` on Cancel.
   - Desktop at 1440×900: no hamburger button. Mobile at 390×844: no horizontal overflow (`scrollWidth - innerWidth = -9`), drawer opens.
-- Case lifecycle strip was not visually confirmed because the mock for `/api/cases/{id}` was incomplete in that run. The code path is the existing `openCase` plus the wrapper in the console layer.
+- Case lifecycle strip: the old wrapper was removed after it was found to call itself; the steps now render inside the single `openCase` function. The strip was not viewed again in a browser after that fix.
 
 ## 8. Known limitations
 
@@ -174,7 +174,7 @@ Captured in a real browser against the static page with intercepted API response
 - **No global "last successful provider call" telemetry.** Cards show last stored activity where it exists and "Not tracked" otherwise.
 - **Table sorting is per-render, in-memory.** It resets after data refreshes and covers the table currently in the DOM; there is no server-side pagination or persisted sort.
 - **API key is still stored in `localStorage`** by the existing design. It is no longer shown in the header, but it remains readable by scripts on this origin. Moving it to a server session/HTTP-only cookie would be a backend change and was out of scope.
-- **Conversations list limit is 300** for the inbox/overview/global search (API allows up to 500). Very large histories need server-side pagination to stay fast.
+- **List limits:** overview uses up to 500 conversations and 200 cases; inbox and global search use 300 conversations; scam number search uses 500. The UI states these caps. Very large histories need server-side pagination to stay fast.
 - **Inline legacy handlers remain** (`onclick="..."`) for backward compatibility with existing pages. The new shell uses the same pattern so no bundler or framework is required.
 - Light mode was visually checked for Overview only.
 
@@ -207,3 +207,8 @@ Do **not** deploy automatically. When approved:
 - Branch created in the cloned `Mattjhagen/scam-bot` checkout inside this workspace: `freebuff/packieai-premium-dashboard`.
 - The connected GitHub integration for this chat points to `Mattjhagen/PackieAI`, not `scam-bot`, so this work is committed locally in `scam-bot/` only. Nothing was pushed and nothing was deployed.
 - The workspace folder `PackieAI` was left untouched.
+- Local commits on the branch, newest last:
+  1. `33bd513` Redesign dashboard as premium PackieAI security console
+  2. `8425a07` Make PackieAI the permanent product name
+  3. `abd2e5f` Fix UI/API mismatches found in support audit
+- A plain-text copy/paste version for ChatGPT is in `CHATGPT-HANDOFF-PACKIEAI-UI-COPYPASTE.txt`.
