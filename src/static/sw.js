@@ -32,8 +32,15 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {});
+        if (response && response.ok) {
+          const copy = response.clone();
+          const navCopy = event.request.mode === 'navigate' ? response.clone() : null;
+          caches.open(CACHE).then((cache) => {
+            cache.put(event.request, copy).catch(() => {});
+            // Keep the offline shell current even when the page URL has a #hash.
+            if (navCopy) cache.put('/dashboard/', navCopy).catch(() => {});
+          }).catch(() => {});
+        }
         return response;
       })
       .catch(() =>

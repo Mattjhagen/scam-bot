@@ -36,36 +36,18 @@ def pytest_configure(config):
 
 
 def pytest_runtest_teardown(item, nextitem):
-    from src.core.models import (
-        User, CallRecord, ScamReport, ScamNumber, Notification, UserNote,
-        Persona, Conversation, ConversationMessage, IntelEntity, TrackedLink, TrackedHit, WebhookEvent, SecurityEvent,
-        DistributionAttribution, DistributionScript, DistributionCampaign, DistributionOpportunity,
-        PublicShowcase,
-    )
+    from src.core.database import Base, SessionLocal
+    from src.core import scam_database
     from src.core.security import reset_rate_limits
-    reset_rate_limits()
     from src.messaging.personas import seed_personas
+
+    reset_rate_limits()
     db = SessionLocal()
     try:
-        db.query(PublicShowcase).delete()
-        db.query(DistributionAttribution).delete()
-        db.query(DistributionScript).delete()
-        db.query(DistributionCampaign).delete()
-        db.query(DistributionOpportunity).delete()
-        db.query(TrackedHit).delete()
-        db.query(TrackedLink).delete()
-        db.query(IntelEntity).delete()
-        db.query(ConversationMessage).delete()
-        db.query(Conversation).delete()
-        db.query(WebhookEvent).delete()
-        db.query(SecurityEvent).delete()
-        db.query(Persona).delete()
-        db.query(UserNote).delete()
-        db.query(Notification).delete()
-        db.query(CallRecord).delete()
-        db.query(ScamReport).delete()
-        db.query(User).delete()
-        db.query(ScamNumber).delete()
+        # Wipe every application table, not only the legacy subset. Contact memory,
+        # cases, evidence and classification rows must not leak between tests.
+        for table in reversed(Base.metadata.sorted_tables):
+            db.execute(table.delete())
         db.commit()
         scam_database.seed_database(db)
         seed_personas(db)

@@ -127,6 +127,7 @@
         /* ============================================================
            Top command bar
            ============================================================ */
+        #case-detail-card { scroll-margin-top: 76px; }
         .topbar {
             position: sticky; top: 0; z-index: 60;
             height: var(--topbar-h);
@@ -453,7 +454,7 @@
         /* ============================================================
            KPI cards, charts, overview
            ============================================================ */
-        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px; margin-bottom: 16px; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
         .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin-bottom: 16px; }
         .kpi, .stat {
             position: relative; padding: 14px 15px 13px; border-radius: var(--radius); overflow: hidden;
@@ -1795,7 +1796,7 @@ async function api(path, options) {
     if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
     const response = await fetch(path, Object.assign({}, options, { headers }));
     if (!response.ok) {
-        if (response.status === 403) throw new Error('API key missing or wrong. Enter your API key at the top right.');
+        if (response.status === 403) throw new Error('API key missing or wrong. Enter your API key in Settings.');
         let detail = response.statusText;
         try { const data = await response.json(); detail = data.detail || detail; } catch (e) {}
         throw new Error(detail || ('HTTP ' + response.status));
@@ -2694,6 +2695,11 @@ async function openCase(caseId) {
         const actions = detailEl.querySelector('.row');
         if (actions && !detailEl.querySelector('[data-case-export-note]')) {
             actions.insertAdjacentHTML('beforeend', '<span class="muted" data-case-export-note>Export bundles include manifest and chain-of-custody files.</span>');
+        }
+        const card = document.getElementById('case-detail-card');
+        if (card && card.scrollIntoView) {
+            const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
         }
     } catch (err) { showToast(err.message, 'error'); }
 }
