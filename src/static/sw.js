@@ -1,5 +1,5 @@
 // ScamBot Console service worker: offline shell + notification clicks.
-const CACHE = 'scambot-shell-v1';
+const CACHE = 'packieai-shell-v2';
 const SHELL = [
   '/dashboard/',
   '/dashboard/manifest.webmanifest',

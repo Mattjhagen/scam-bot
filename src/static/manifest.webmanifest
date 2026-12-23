@@ -1,14 +1,14 @@
 {
-  "name": "ScamBot Console",
-  "short_name": "ScamBot",
-  "description": "Honeypot inbox, personas, evidence and exports for iMessage, WhatsApp and calls",
+  "name": "PackieAI Console",
+  "short_name": "PackieAI",
+  "description": "Scam Intelligence & Threat Operations: honeypot inbox, personas, evidence, cases and reporting",
   "id": "/dashboard/",
   "start_url": "/dashboard/",
   "scope": "/dashboard/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#070b14",
-  "theme_color": "#070b14",
+  "background_color": "#05070d",
+  "theme_color": "#05070d",
   "icons": [
     {
       "src": "/dashboard/icon-192.png",
