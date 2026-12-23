@@ -69,7 +69,7 @@ def _build_sms_body(call_record: CallRecord, summary: str) -> str:
     if call_record.metadata_json and call_record.metadata_json.get("scam_type"):
         scam_type = call_record.metadata_json["scam_type"]
 
-    lines = ["[ScamBot] Call Summary"]
+    lines = ["[PackieAI] Call Summary"]
     lines.append(f"Scammer: {call_record.from_number}")
     lines.append(f"Scam type: {scam_type}")
     lines.append(f"Detected: {'Yes' if call_record.scam_detected else 'No'}")
@@ -97,7 +97,7 @@ async def send_scam_report_confirmation(reported_by: str, report_id: int, phone_
     if not reported_by:
         return None
     body = (
-        f"ScamBot: Thanks for your report #{report_id} for {phone_number}. "
+        f"PackieAI: Thanks for your report #{report_id} for {phone_number}. "
         f"It has been recorded and will be reviewed. Stay safe!"
     )
     loop = asyncio.get_event_loop()

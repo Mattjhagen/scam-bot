@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#05070d">
     <title>Overview · PackieAI</title>
-    <meta name="application-name" content="PackieAI (ScamBot)">
+    <meta name="application-name" content="PackieAI">
     <meta name="description" content="PackieAI — Scam Intelligence &amp; Threat Operations console for honeypot conversations, evidence, cases and reporting.">
     <link rel="icon" type="image/svg+xml" href="/dashboard/favicon.svg">
     <link rel="manifest" href="/dashboard/manifest.webmanifest">
@@ -1682,7 +1682,7 @@
 
 <script>
 const state = {
-    apiKey: localStorage.getItem('scambot_api_key') || '',
+    apiKey: localStorage.getItem('packieai_api_key') || localStorage.getItem('scambot_api_key') || '',
     conversations: [],
     personas: [],
     numbers: [],
@@ -1705,7 +1705,7 @@ function showToast(message, type) {
 
 function saveKey() {
     state.apiKey = document.getElementById('api-key').value.trim();
-    localStorage.setItem('scambot_api_key', state.apiKey);
+    localStorage.setItem('packieai_api_key', state.apiKey);
     const settingsKey = document.getElementById('settings-api-key');
     if (settingsKey && settingsKey.value !== state.apiKey) settingsKey.value = state.apiKey;
     showToast('API key saved in this browser');
@@ -1762,7 +1762,7 @@ async function pollAlerts() {
             conversations: stats.conversations || 0,
             scams: stats.scam_conversations || 0,
         };
-        const key = 'scambot_alert_snapshot';
+        const key = 'packieai_alert_snapshot';
         let prev = null;
         try { prev = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
         if (prev) {
@@ -1781,7 +1781,7 @@ async function pollAlerts() {
 }
 
 function startAlertPolling(reset) {
-    if (reset) { localStorage.removeItem('scambot_alert_snapshot'); }
+    if (reset) { localStorage.removeItem('packieai_alert_snapshot'); }
     if (alerts.timer) clearInterval(alerts.timer);
     pollAlerts();
     alerts.timer = setInterval(pollAlerts, 15000);
@@ -3951,7 +3951,7 @@ function showTab(name, el) {
 function saveKey() {
     const input = document.getElementById('settings-api-key') || document.getElementById('api-key');
     state.apiKey = (input ? input.value : '').trim();
-    safeStore.set('scambot_api_key', state.apiKey);
+    safeStore.set('packieai_api_key', state.apiKey);
     const settingsKey = document.getElementById('settings-api-key');
     if (settingsKey && settingsKey.value !== state.apiKey) settingsKey.value = state.apiKey;
     const headerKey = document.getElementById('api-key');

@@ -114,7 +114,7 @@ async def voice_webhook(request: Request):
 
         resp = VoiceResponse()
         resp.say(
-            "Hello, you are now connected to ScamBot. "
+            "Hello, you are now connected to PackieAI. "
             "This call is being recorded for quality and evidence purposes. "
             "Please state your name and reason for calling.",
             voice="alice",
@@ -449,7 +449,7 @@ async def export_call_transcript(call_sid: str, api_key: Optional[str] = Depends
             scam_type = record.metadata_json["scam_type"]
 
         lines = [
-            "=== ScamBot Call Transcript ===",
+            "=== PackieAI Call Transcript ===",
             f"Call SID: {record.call_sid}",
             f"From: {record.from_number}",
             f"To: {record.to_number or 'N/A'}",
@@ -466,7 +466,7 @@ async def export_call_transcript(call_sid: str, api_key: Optional[str] = Depends
         ]
         text = "\n".join(lines)
         return Response(content=text, media_type="text/plain", headers={
-            "Content-Disposition": f"attachment; filename=scambot_transcript_{call_sid}.txt"
+            "Content-Disposition": f"attachment; filename=packieai_transcript_{call_sid}.txt"
         })
     finally:
         db.close()
@@ -531,7 +531,7 @@ async def health_check():
         )
     finally:
         db.close()
-    return {"status": "healthy", "service": "ScamBot", "version": "1.0.0", "database": db_status}
+    return {"status": "healthy", "service": "PackieAI", "version": "1.0.0", "database": db_status}
 
 
 @router.get("/api/scam-types")

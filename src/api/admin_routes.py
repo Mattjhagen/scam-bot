@@ -462,7 +462,7 @@ def _transcript_text(db: Session, conv: Conversation) -> str:
         .all()
     )
     lines = [
-        "=== ScamBot Honeypot Conversation ===",
+        "=== PackieAI Honeypot Conversation ===",
         f"Conversation ID: {conv.id}",
         f"Channel: {conv.channel}",
         f"Scammer handle: {conv.peer_handle}",

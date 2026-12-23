@@ -39,6 +39,25 @@ Status: implemented, tested locally with mocked API data and visual preview. **N
 - **Reusable UX components:** shared status badges, chips, toasts, loading skeletons, empty/error states, accessible confirmation dialog (replaces all 12 native `confirm()` call sites), dropdown menus, search inputs, filter bars, segmented date range, sortable table headers (all tables get client-side sort on header click/Enter). Destructive actions require the confirmation dialog.
 - **Responsive/accessibility:** breakpoints at 1320, 1100, 1024, 760 and 420 px; mobile drawer; no horizontal page scroll at 390 px; `prefers-reduced-motion`; visible `:focus-visible`; ARIA labels/roles for navigation, dialogs, alerts, live log.
 
+## 2b. Permanent product name
+
+PackieAI is now the product name everywhere a person sees it:
+
+- Console UI: page title, sidebar brand, manifest name and short name, PWA title, service worker comment, notifications, dialogs. The page no longer contains the string "ScamBot".
+- API identity: FastAPI docs title and description, `/` service field, `/health` service field are `PackieAI`.
+- Call and text copy: voice greeting, trusted-user reply, call summary notification, SMS/notification line, transcript headers (call and conversation).
+- Transcript download filename prefix: `packieai_transcript_<call_sid>.txt` (was `scambot_transcript_...`).
+- Persona reply guard: still rejects both `packieai` and `scambot` so a persona never leaks the product name.
+- Docs and deploy text: `README.md`, `docs/BUSINESS_PLAN.md`, `docs/SETTINGS.md`, `deploy/README.md`, systemd description, Oracle helper messages, `.env.example` comments.
+
+Kept unchanged on purpose (internal names, not product branding):
+
+- Python package name `scambot`, logger names `scambot.*`, log prefix `[scambot]`.
+- Environment variable `SCAMBOT_TEST_MODE`.
+- Docker service `scam-bot`, Docker user and volume `scambot`, systemd unit `scambot.service`, install path `/opt/scambot`.
+- Redis key prefixes `scambot:rate_limit:*`, temp TTS cache path `/tmp/scambot_tts_cache`, repository URL and file names.
+- Browser storage: the console now saves the API key under `packieai_api_key` and alert snapshots under `packieai_alert_snapshot`. It still reads the legacy `scambot_api_key` key when the new key is missing, so existing users stay signed in.
+
 ## 3. Route / page mapping
 
 Every old tab still exists as the same `.tab-content` element ID, so all existing handlers still work.
@@ -102,11 +121,11 @@ Captured in a real browser against the static page with intercepted API response
 
 ## 7. Test results
 
-- `pytest src/tests/test_dashboard_ui.py -q` → **12 passed**.
-- `pytest src/tests/test_honeypot.py::test_dashboard_and_favicon src/tests/test_hardening.py src/tests/test_settings.py -q` → **29 passed, 1 failed** before the brand-compat fix; after adding the compatibility meta tag, the failing gate test plus all UI tests passed (**13 passed**).
-- Full suite (`pytest src/tests -q`) → **203 passed, 2 skipped, 3 failed**. Failures are unrelated to the dashboard:
-  - `test_security_and_audio.py::test_synthesize_tts_to_mulaw_format` and `::test_tts_cache_mulaw_not_confused_with_mp3` — ffmpeg is not installed in this VM (`pydub` warning), so TTS/mulaw conversion cannot run here.
-  - `test_memory.py::test_contact_isolation` — fails in the full run because of shared seeded state/order; it passes when run alone (`1 passed`), and no frontend change can affect it.
+- `pytest src/tests/test_dashboard_ui.py -q` → **12 passed** (includes a check that the console page no longer contains "ScamBot" and that `/health` reports service `PackieAI`).
+- After the PackieAI product-name rename, `pytest src/tests/test_dashboard_ui.py src/tests/test_api.py src/tests/test_hardening.py src/tests/test_settings.py src/tests/test_memory.py -q` → **80 passed**.
+- Full suite (`pytest src/tests -q`) → **204 passed, 2 skipped, 2 failed**. Both failures are unrelated to the UI or the rename: `test_security_and_audio.py::test_synthesize_tts_to_mulaw_format` and `::test_tts_cache_mulaw_not_confused_with_mp3` need ffmpeg, which is not installed in this VM (`pydub` warning).
+  - `test_memory.py::test_contact_isolation` is order-dependent (it failed in the earlier full run and passed in the latest one); it passes when run alone.
+  - The service-name and notification assertions in `test_api.py`, `test_hardening.py`, `test_settings.py` and `test_tts_and_telephony.py` were updated from `ScamBot` to `PackieAI` as part of the rename. The old brand-compatibility meta tag in the console was removed.
 - Browser checks with mocked API responses (Playwright, Chromium):
   - No page errors.
   - Overview KPIs populated from API values; health pill "System healthy"; integrations pill "6/6 integrations".
@@ -143,7 +162,7 @@ Captured in a real browser against the static page with intercepted API response
 Do **not** deploy automatically. When approved:
 
 1. Merge or fast-forward the branch into the deploy branch used by `scam.packieai.help`.
-2. Rebuild/restart the existing ScamBot container or service per `deploy/README.md`; only static files changed, so a container rebuild that copies `src/static` is enough.
+2. Rebuild/restart the existing PackieAI container or service per `deploy/README.md` (the Docker service name is still `scam-bot` for compatibility). A container rebuild picks up the static files and the renamed backend strings.
 3. No environment variables, secrets, migrations, volumes or DNS changes are needed.
 4. After deploy, open `/dashboard/` with a valid API key. The service worker cache name changed, so open tabs should pick up the new shell on reload. If an old shell persists, reload once or clear site data for the dashboard scope.
 5. Verify `/health`, the dashboard gate, Inbox, Live Operations and Integrations & Setup on the live host.

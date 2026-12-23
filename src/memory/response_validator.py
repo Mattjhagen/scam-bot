@@ -32,7 +32,7 @@ BANNED_PATTERNS = [
     (r"\bchatbot\b", "reveals AI"),
     (r"\bintelligence (?:platform|system|report)\b", "mentions intelligence system"),
     (r"\bpackieai\b", "mentions PackieAI"),
-    (r"\bscambot\b", "mentions ScamBot"),
+    (r"\bscambot\b", "mentions the legacy product name"),
     # Prompt-injection / secret-leak defenses: a victim persona must never output these.
     (r"\bsystem prompt\b", "mentions system prompt"),
     (r"\b(?:hidden|internal) (?:prompt|instructions|rules)\b", "mentions internal prompt"),

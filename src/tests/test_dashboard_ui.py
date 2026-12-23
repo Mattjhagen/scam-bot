@@ -43,6 +43,8 @@ def test_dashboard_page_is_branded_packieai():
     body = page.text
     assert "PackieAI" in body
     assert "Scam Intelligence &amp; Threat Operations" in body
+    assert "ScamBot" not in body, "ScamBot must not appear in the PackieAI console UI"
+    assert client.get("/health").json()["service"] == "PackieAI"
     assert "PackieAI Console" in client.get("/dashboard/manifest.webmanifest").json()["name"]
     sw = client.get("/dashboard/sw.js")
     assert sw.status_code == 200

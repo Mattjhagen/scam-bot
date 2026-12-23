@@ -1,4 +1,4 @@
-"""Persona test harness for ScamBot.
+"""Persona test harness for PackieAI.
 
 Replays a recorded Visa/Mastercard "fraud protection" scam call line by line
 through the bot's real reply path (generate_reply with the active persona +
@@ -150,7 +150,7 @@ SCAMMER_LINES = SCAMMER_SCRIPT
 def test_persona_harness(mock_openai):
     """Run the scammer script through the bot and score each turn."""
     print("\n" + "=" * 70)
-    print("SCAMBOT PERSONA TEST HARNESS")
+    print("PACKIEAI PERSONA TEST HARNESS")
     print("=" * 70)
     print(f"Active persona: {get_persona(settings.DEFAULT_PERSONA)['name']}")
     print(f"Scammer: Visa/Mastercard 'fraud protection' recorded call")

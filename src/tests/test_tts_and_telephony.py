@@ -79,7 +79,7 @@ def test_build_sms_body():
         metadata_json={"scam_type": "tech_support"},
     )
     body = _build_sms_body(record, "Summary here")
-    assert "[ScamBot]" in body
+    assert "[PackieAI]" in body
     assert "+15551234567" in body
     assert "tech_support" in body
     assert "95%" in body

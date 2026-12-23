@@ -44,7 +44,7 @@ When both env vars are empty the gate is off (useful for local development).
 
 ## 2. Persistent dashboard API key
 
-- The dashboard API key is stored in the browser (`localStorage`, key `scambot_api_key`).
+- The dashboard API key is stored in the browser (`localStorage`, key `packieai_api_key`). The console still reads the older `scambot_api_key` key once and then saves under `packieai_api_key`.
   It stays between sessions and after a reload on the same browser and device.
 - Update it in the header **Save key** box or in **Settings -> Access & Dashboard API Key**.
 - **Clear from this browser** removes it. Clearing site data also removes it.

@@ -1,6 +1,6 @@
-# ScamBot / PackieAI
+# PackieAI
 
-AI-powered scam honeypot: answers scam calls and texts with funny personas, wastes
+Scam Intelligence & Threat Operations. PackieAI answers scam calls and texts with funny personas, wastes
 scammers' time, and collects evidence (phone numbers, links, wallets, tracked-link
 locations, transcripts, audio) that the owner can export and send to authorities.
 
@@ -207,7 +207,7 @@ requirements file for older CPUs, a systemd unit, and free-tier cloud options.
 
 ## Roadmap
 - iOS and Android call-screening apps (screen calls on device, forward likely
-  scams to the ScamBot number, listen to recorded conversations in the app).
+  scams to the PackieAI number, listen to recorded conversations in the app).
 - Public site and marketing campaign for PackieAI at https://packieai.help/.
 
 ## License

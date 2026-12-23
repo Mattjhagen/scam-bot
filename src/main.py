@@ -53,8 +53,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="ScamBot",
-    description="AI-powered scam call interception and evidence collection",
+    title="PackieAI",
+    description="PackieAI — scam intelligence and threat operations platform",
     version="1.0.0",
     lifespan=lifespan,
     docs_url=None if settings.ENV == "production" else "/docs",
@@ -107,9 +107,9 @@ app.include_router(showcase_router)
 async def root():
     if settings.ENV == "production":
         # Do not publish the route inventory to unauthenticated visitors.
-        return {"service": "ScamBot", "status": "running"}
+        return {"service": "PackieAI", "status": "running"}
     return {
-        "service": "ScamBot",
+        "service": "PackieAI",
         "version": "1.0.0",
         "status": "running",
         "endpoints": {

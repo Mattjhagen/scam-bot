@@ -22,7 +22,7 @@ def test_root(client):
     response = client.get("/")
     assert response.status_code == 200
     data = response.json()
-    assert data["service"] == "ScamBot"
+    assert data["service"] == "PackieAI"
     assert "endpoints" in data
 
 
@@ -178,7 +178,7 @@ def test_export_call_transcript(client):
 
     response = client.get("/api/calls/CA_EXPORT_TEST/export", headers={"X-API-Key": "test-api-key"})
     assert response.status_code == 200
-    assert "ScamBot" in response.text
+    assert "PackieAI" in response.text
     assert "+18002311500" in response.text
 
 

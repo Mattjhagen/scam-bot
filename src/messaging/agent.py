@@ -35,7 +35,7 @@ logger = logging.getLogger("scambot.honeypot")
 photon_client = PhotonClient()
 
 TRUSTED_REPLY = (
-    "ScamBot honeypot line is active. You are on the trusted list, so no persona is engaged. "
+    "PackieAI honeypot line is active. You are on the trusted list, so no persona is engaged. "
     "Text from an unknown number to test the trap."
 )
 
