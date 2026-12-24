@@ -1376,6 +1376,7 @@
             <div class="row" style="margin-bottom:10px">
                 <input class="search-box" id="trusted-identifier" placeholder="Phone number or email">
                 <input class="search-box" id="trusted-platform" placeholder="Platform (or *)" value="*">
+                <input class="search-box" id="trusted-project" placeholder="Photon project ID (exact)">
                 <input class="search-box" id="trusted-label" placeholder="Label (optional)">
                 <button class="btn btn-sm" onclick="addTrustedSender()">Add trusted sender</button>
             </div>
@@ -2986,6 +2987,7 @@ async function addTrustedSender() {
         await api('/api/memory/trusted-senders', { method: 'POST', body: JSON.stringify({
             identifier: document.getElementById('trusted-identifier').value.trim(),
             platform: document.getElementById('trusted-platform').value.trim() || '*',
+            project_id: document.getElementById('trusted-project').value.trim(),
             label: document.getElementById('trusted-label').value.trim(),
         }) });
         document.getElementById('trusted-identifier').value = ''; document.getElementById('trusted-label').value = '';

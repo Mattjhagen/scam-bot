@@ -260,26 +260,42 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
     if not event_id:
         return JSONResponse({"ok": False, "error": "missing event id"}, status_code=400)
 
+    duplicate = False
+    retry_event_id = None
     db = SessionLocal()
     try:
         existing = db.query(WebhookEvent).filter_by(event_id=event_id).first()
         if existing:
-            return JSONResponse({"ok": True, "duplicate": True})
-        stored = WebhookEvent(
-            event_id=event_id,
-            event_type=event_type,
-            payload_json=event,
-            processed=not event_type.startswith("message."),
-            received_at=datetime.now(timezone.utc),
-        )
-        db.add(stored)
-        try:
-            db.commit()
-        except Exception:
-            db.rollback()
-            return JSONResponse({"ok": True, "duplicate": True})
+            duplicate = True
+            # Provider redelivery of an accepted event whose processing failed or
+            # was interrupted: schedule processing again (dedupe stays durable).
+            if not existing.processed and (existing.event_type or "").startswith("message."):
+                retry_event_id = existing.event_id
+        else:
+            stored = WebhookEvent(
+                event_id=event_id,
+                event_type=event_type,
+                payload_json=event,
+                processed=not event_type.startswith("message."),
+                received_at=datetime.now(timezone.utc),
+            )
+            db.add(stored)
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                duplicate = True
+                existing = db.query(WebhookEvent).filter_by(event_id=event_id).first()
+                if existing and not existing.processed and (existing.event_type or "").startswith("message."):
+                    retry_event_id = existing.event_id
     finally:
         db.close()
+
+    if retry_event_id:
+        background_tasks.add_task(process_webhook_event_async, retry_event_id)
+        return JSONResponse({"ok": True, "retry": True}, status_code=200)
+    if duplicate:
+        return JSONResponse({"ok": True, "duplicate": True})
 
     if event_type.startswith("message."):
         background_tasks.add_task(process_webhook_event_async, event_id)

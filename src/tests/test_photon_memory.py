@@ -344,7 +344,7 @@ def test_configurable_trusted_sender_and_auth(client):
     assert client.get("/api/memory/trusted-senders").status_code == 403
     handle = _handle()
     added = client.post("/api/memory/trusted-senders",
-                        json={"identifier": handle, "platform": "imessage", "label": "QA tester"},
+                        json={"identifier": handle, "platform": "imessage", "project_id": "pho_prj_mem2", "label": "QA tester"},
                         headers=HEADERS)
     assert added.status_code == 201, added.text
     sender_id = added.json()["id"]

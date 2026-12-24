@@ -67,7 +67,7 @@ def add_trusted_sender(
         raise ValueError("identifier is required")
     normalized = _normalize_identifier(raw)
     platform = (platform or "*").strip().lower()[:30] or "*"
-    # Empty project means the sender is trusted for all projects.
+    # Trusted sender rows are scoped to one exact project. Empty means unassigned only.
     project = (project_id or "").strip()
     existing = (
         db.query(TrustedSender)
@@ -124,7 +124,8 @@ def is_trusted_sender(
         if row.platform not in ("*", "", platform_key):
             continue
         row_project = (row.project_id or "").strip()
-        if row_project and row_project != project:
+        # Fail closed: permissions never cross project boundaries (no wildcard project).
+        if row_project != project:
             continue
         return True
     return False
@@ -285,7 +286,7 @@ def probe_contact_memory(db: Session, contact: Contact, query: str) -> dict:
         "contact_id": contact.id,
         "contact_uid": contact.contact_uid,
         "platform": contact.platform,
-        "project_id": contact_memory.normalize_project((contact.metadata_json or {}).get("project_id")),
+        "project_id": contact_memory.recorded_project(contact.metadata_json),
         "query": query,
         "has_history": context.get("has_history"),
         "returning": context.get("returning"),

@@ -423,13 +423,22 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
         return None
 
     message_id = obj.get("id") or event.get("id") or ""
-    duplicate = (
-        db.query(ConversationMessage)
-        .filter_by(external_id=message_id, direction="inbound")
-        .first()
-    ) if message_id else None
-    if duplicate:
-        return duplicate.conversation_id
+    if message_id:
+        # Scope legacy message-id dedupe to the same channel and Photon project.
+        duplicates = (
+            db.query(ConversationMessage)
+            .join(Conversation, ConversationMessage.conversation_id == Conversation.id)
+            .filter(
+                ConversationMessage.external_id == message_id,
+                ConversationMessage.direction == "inbound",
+                Conversation.channel == platform,
+            )
+            .all()
+        )
+        for duplicate in duplicates:
+            dup_conv = duplicate.conversation
+            if dup_conv is not None and contact_memory.recorded_project(dup_conv.metadata_json) == project_id:
+                return duplicate.conversation_id
     if message_id:
         processed = (
             db.query(ProcessedMessage)
@@ -453,17 +462,10 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
     )
     conversation = None
     for candidate in candidates:
-        cmeta = candidate.metadata_json or {}
-        if contact_memory.normalize_project(cmeta.get("project_id")) == project_id:
+        if contact_memory.recorded_project(candidate.metadata_json) == project_id:
             conversation = candidate
             break
-    if conversation is None:
-        for candidate in candidates:
-            cmeta = candidate.metadata_json or {}
-            if not (cmeta.get("project_id") or "").strip():
-                candidate.metadata_json = {**cmeta, "project_id": project_id}
-                conversation = candidate
-                break
+    # Legacy conversations with no project are never silently assigned to a project.
     is_new = conversation is None
     if is_new:
         trusted = is_trusted_handle(db, peer_handle, platform=platform, project_id=project_id)
@@ -750,6 +752,25 @@ def json_dumps_safe(value) -> Optional[str]:
         return json.dumps(value)[:2000]
     except Exception:
         return None
+
+
+async def resume_pending_webhook_events(limit: int = 50) -> int:
+    """Process stored message webhook events left unprocessed by a crash or restart."""
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(WebhookEvent.event_id)
+            .filter(WebhookEvent.processed == False, WebhookEvent.event_type.like("message.%"))  # noqa: E712
+            .order_by(WebhookEvent.id.asc())
+            .limit(limit)
+            .all()
+        )
+        event_ids = [row[0] for row in rows]
+    finally:
+        db.close()
+    for event_id in event_ids:
+        await process_webhook_event_async(event_id)
+    return len(event_ids)
 
 
 async def process_webhook_event_async(event_id: str) -> None:

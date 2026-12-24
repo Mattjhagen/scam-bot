@@ -65,9 +65,18 @@ def _new_contact_uid() -> str:
     return "CT-" + secrets.token_hex(5).upper()
 
 
+def recorded_project(metadata: Optional[dict]) -> str:
+    """Return only the project id recorded on a record. Missing means unassigned."""
+    if not isinstance(metadata, dict):
+        return ""
+    return str(metadata.get("project_id") or "").strip()
+
+
 def normalize_project(project_id: Optional[str]) -> str:
-    value = (project_id or settings.PHOTON_PROJECT_ID or "").strip()
-    return value
+    """Resolve an event project id. None uses the configured default; "" stays unassigned."""
+    if project_id is None:
+        return str(settings.PHOTON_PROJECT_ID or "").strip()
+    return str(project_id).strip()
 
 
 def get_or_create_contact(
@@ -80,8 +89,10 @@ def get_or_create_contact(
 ) -> Contact:
     """One persistent identity per (sender handle, platform, project).
 
-    A legacy contact with no project in its metadata adopts the first project that
-    contacts it. Contacts with a different project stay separate so memory is isolated.
+    Matching requires the recorded project id to equal the incoming project exactly.
+    A legacy record with no project is never silently assigned to an unrelated project:
+    a new project-scoped contact is created instead. Duplicate ambiguous legacy rows
+    also fail closed to a new isolated contact.
     """
     normalized = normalize_handle(handle)
     platform = (platform or "imessage").lower()
@@ -92,20 +103,8 @@ def get_or_create_contact(
         .order_by(Contact.id.asc())
         .all()
     )
-    contact = None
-    for candidate in candidates:
-        meta = candidate.metadata_json or {}
-        if normalize_project(meta.get("project_id")) == project:
-            contact = candidate
-            break
-    if contact is None:
-        # Adopt one legacy row that has no project recorded yet.
-        for candidate in candidates:
-            meta = candidate.metadata_json or {}
-            if not (meta.get("project_id") or "").strip():
-                candidate.metadata_json = {**meta, "project_id": project}
-                contact = candidate
-                break
+    matches = [c for c in candidates if recorded_project(c.metadata_json) == project]
+    contact = matches[0] if len(matches) == 1 else None
     now = _utcnow()
     if contact is None:
         contact = Contact(
@@ -179,15 +178,29 @@ def link_conversations_to_case(db: Session, contact: Contact, case_id: int) -> N
 
 
 def contact_conversations(db: Session, contact: Contact) -> list[Conversation]:
-    """All conversations that belong to this contact."""
+    """All conversations that belong to this contact within the same project boundary.
+
+    Legacy conversations without contact_id link only when handle, platform and
+    recorded project all match. Records with a different or unknown project fail
+    closed and are never attached to another contact or project.
+    """
     rows = db.query(Conversation).order_by(Conversation.id.asc()).all()
-    linked = [c for c in rows if (c.metadata_json or {}).get("contact_id") == contact.id]
-    if not linked:
-        # Legacy conversations without contact_id: match by normalized handle + channel.
-        for c in rows:
-            if c.channel == contact.platform and normalize_handle(c.peer_handle) == contact.normalized_phone:
-                c.metadata_json = {**(c.metadata_json or {}), "contact_id": contact.id}
+    contact_project = recorded_project(contact.metadata_json)
+    linked = []
+    for c in rows:
+        meta = c.metadata_json or {}
+        owner = meta.get("contact_id")
+        if owner:
+            if owner == contact.id and recorded_project(meta) == contact_project:
                 linked.append(c)
+            continue
+        if c.channel != contact.platform:
+            continue
+        if normalize_handle(c.peer_handle) != contact.normalized_phone:
+            continue
+        if recorded_project(meta) != contact_project:
+            continue
+        linked.append(c)
     return linked
 
 
@@ -492,7 +505,7 @@ def serialize_memory(db: Session, contact: Contact) -> dict:
             "summary_message_count": memory.summary_message_count or 0,
             "last_updated": memory.last_updated.isoformat() if memory.last_updated else None,
         },
-        "project_id": normalize_project((contact.metadata_json or {}).get("project_id")),
+        "project_id": recorded_project(contact.metadata_json),
         "facts": {
             "contact_statements": [f.fact for f in facts if f.fact_type == "contact_statement"],
             "packieai_statements": [f.fact for f in facts if f.fact_type == "packieai_statement"],
@@ -523,8 +536,9 @@ def backfill_missing_contacts(db: Session, max_conversations: int = 100) -> int:
             continue
         if conv.mode == "trusted" or (conv.peer_handle or "").strip().lower() in ("", "unknown"):
             continue
+        conv_project = recorded_project(conv.metadata_json)
         existing = db.query(Contact).filter_by(normalized_phone=normalize_handle(conv.peer_handle), platform=(conv.channel or "imessage").lower()).first()
-        contact = get_or_create_contact(db, conv.channel or "imessage", conv.peer_handle, conv)
+        contact = get_or_create_contact(db, conv.channel or "imessage", conv.peer_handle, conv, project_id=conv_project)
         if contact.first_seen_at is None or (conv.first_message_at and _aware(conv.first_message_at) < _aware(contact.first_seen_at)):
             contact.first_seen_at = _aware(conv.first_message_at) or contact.first_seen_at
         if existing is None:

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ from .core.cf_access import cloudflare_access_middleware
 from .core.log_redaction import install_log_redaction
 from .core.security import security_middleware
 from .messaging.personas import seed_personas
+from .messaging.agent import resume_pending_webhook_events
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
@@ -52,7 +54,17 @@ async def lifespan(app: FastAPI):
         logger.info("[STARTUP] Personas: %s", persona_result)
     finally:
         db.close()
-    yield
+    # Resume message webhook events accepted but not finished before a crash/restart.
+    resume_task = asyncio.create_task(resume_pending_webhook_events())
+    try:
+        yield
+    finally:
+        if not resume_task.done():
+            resume_task.cancel()
+            try:
+                await resume_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 app = FastAPI(
