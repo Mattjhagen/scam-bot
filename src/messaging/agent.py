@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
+import os
 import random
 import re
 import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -17,12 +19,14 @@ from ..core.models import (
     ConversationMessage,
     IntelEntity,
     Persona,
+    ProcessedMessage,
     TrackedLink,
     User,
     WebhookEvent,
 )
+from ..core.log_redaction import mask_phone
 from ..nlp.generate_reply import generate_reply_with_prompt
-from ..memory import contact_memory, response_validator, retrieval
+from ..memory import contact_memory, policy, response_validator, retrieval
 from ..core.security import log_event, mark_untrusted, scan_prompt_injection
 from . import intel
 from .fake_identity import format_identity_prompt, get_or_create_identity
@@ -40,6 +44,83 @@ TRUSTED_REPLY = (
 )
 
 TRACKER_SENTENCE = "Here is the photo you asked for: {url}"
+PHOTO_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "photos")
+
+# Per-event-loop conversation locks keep concurrent messages for one chat in order.
+_CONVERSATION_LOCKS: dict[tuple, asyncio.Lock] = {}
+
+
+def _conversation_lock(key: str) -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    lock_key = (loop_id, key)
+    lock = _CONVERSATION_LOCKS.get(lock_key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _CONVERSATION_LOCKS[lock_key] = lock
+    return lock
+
+
+def _event_lock_key(event: dict) -> str:
+    data = event.get("data") or {}
+    obj = data.get("object") or {}
+    space = obj.get("space") or {}
+    platform = (obj.get("platform") or str(event.get("source") or "").split(".")[0] or "").lower()
+    project = str(data.get("projectId") or obj.get("projectId") or "")
+    return f"{platform}:{project}:{space.get('id') or obj.get('id') or ''}"
+
+
+def _photo_filename(persona_key: str = "") -> str:
+    candidates = []
+    if persona_key:
+        candidates.append(os.path.basename(persona_key) + ".jpg")
+    candidates.append(os.path.basename(getattr(settings, "TRACKED_PHOTO", "") or "elderly_cardholder.jpg"))
+    candidates.append("elderly_cardholder.jpg")
+    for name in candidates:
+        if name and os.path.isfile(os.path.join(PHOTO_DIR, name)):
+            return name
+    return "elderly_cardholder.jpg"
+
+
+def _image_delivery_mode() -> str:
+    mode = (getattr(settings, "PHOTON_IMAGE_DELIVERY", "auto") or "auto").lower()
+    if mode == "link":
+        return "link"
+    native_supported = (
+        bool(getattr(photon_client, "configured", False))
+        and hasattr(photon_client, "upload_attachment")
+        and hasattr(photon_client, "send_attachment")
+    )
+    if mode in ("native", "auto") and native_supported:
+        return "native"
+    return "link"
+
+
+async def _upload_native_photo(persona_key: str, label: str, inbound_external_id: str) -> Optional[str]:
+    """Upload the persona photo as a native Photon attachment with a neutral filename."""
+    try:
+        path = os.path.join(PHOTO_DIR, _photo_filename(persona_key))
+        with open(path, "rb") as fh:
+            data = fh.read()
+        attachment_id = await photon_client.upload_attachment(
+            data, label, "image/jpeg", metadata={"kind": "photo", "filename": label},
+        )
+        return attachment_id if isinstance(attachment_id, str) and attachment_id else None
+    except Exception as exc:
+        logger.warning("[HONEYPOT] Native photo upload failed: %s", type(exc).__name__)
+        return None
+
+
+async def _send_native_photo(conversation: Conversation, attachment_id: str, inbound_external_id: str) -> Optional[dict]:
+    try:
+        return await photon_client.send_attachment(
+            space_id=conversation.space_id,
+            sender_id=conversation.agent_id or "",
+            attachment_id=attachment_id,
+            idempotency_key=f"photo-{inbound_external_id}"[:255],
+        )
+    except Exception as exc:
+        logger.error("[HONEYPOT] Photon native photo send failed: %s", type(exc).__name__)
+        return None
 
 FALLBACK_REPLIES = [
     "Oh dear, could you say that again? This phone is so small I can barely read it.",
@@ -62,8 +143,8 @@ def _handle_key(handle: str) -> str:
     return (handle or "").strip().lower()
 
 
-def is_trusted_handle(db: Session, handle: str) -> bool:
-    """Registered app users and PHOTON_TRUSTED_HANDLES get a plain reply instead of a persona."""
+def is_trusted_handle(db: Session, handle: str, platform: Optional[str] = None, project_id: Optional[str] = None) -> bool:
+    """Registered app users, PHOTON_TRUSTED_HANDLES and dashboard trusted senders get a plain reply."""
     raw = _handle_key(handle)
     if not raw:
         return False
@@ -72,6 +153,11 @@ def is_trusted_handle(db: Session, handle: str) -> bool:
     env_normalized = {intel.normalize_phone(h) for h in env_handles}
     if raw in env_handles or normalized in env_handles or normalized in env_normalized:
         return True
+    try:
+        if policy.is_trusted_sender(db, handle, platform=platform, project_id=project_id):
+            return True
+    except Exception as exc:
+        logger.warning("[MEMORY] Trusted sender check failed: %s", type(exc).__name__)
     candidate_phones = {p for p in (raw, normalized) if p}
     if candidate_phones:
         user = db.query(User).filter(User.phone_number.in_(candidate_phones)).first()
@@ -194,7 +280,7 @@ def compute_reply_delay(reply_text: str, rng=None) -> float:
 
 async def _send_reply(conversation: Conversation, reply: str, inbound_external_id: str) -> Optional[dict]:
     if not photon_client.configured:
-        logger.warning("[HONEYPOT] Photon not configured; reply not sent to %s", conversation.peer_handle)
+        logger.warning("[HONEYPOT] Photon not configured; reply not sent to %s", mask_phone(conversation.peer_handle))
         return None
     try:
         return await photon_client.send_text(
@@ -204,7 +290,7 @@ async def _send_reply(conversation: Conversation, reply: str, inbound_external_i
             idempotency_key=f"reply-{inbound_external_id}"[:255],
         )
     except PhotonError as exc:
-        logger.error("[HONEYPOT] Photon send failed to %s: %s", conversation.peer_handle, exc)
+        logger.error("[HONEYPOT] Photon send failed to %s: %s", mask_phone(conversation.peer_handle), exc)
         return None
 
 
@@ -301,7 +387,15 @@ async def _generate_validated_reply(
 
 
 async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
-    """Process one Photon event. Returns the conversation id when a message was handled."""
+    """Process one Photon event safely, serialized per conversation."""
+    if not isinstance(event, dict) or event.get("type") != "message.received":
+        return None
+    async with _conversation_lock(_event_lock_key(event)):
+        return await _handle_photon_event_inner(db, event)
+
+
+async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
+    """Inner Photon event handler, called while holding the conversation lock."""
     if not isinstance(event, dict) or event.get("type") != "message.received":
         return None
     if not settings.HONEYPOT_ENABLED:
@@ -310,6 +404,7 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     data = event.get("data") or {}
     obj = data.get("object") or {}
     platform = (obj.get("platform") or str(event.get("source") or "imessage").split(".")[0] or "imessage").lower()
+    project_id = contact_memory.normalize_project(data.get("projectId") or obj.get("projectId"))
     if platform == "email":
         return None
     sent_by = obj.get("sentBy") or {}
@@ -335,6 +430,14 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     ) if message_id else None
     if duplicate:
         return duplicate.conversation_id
+    if message_id:
+        processed = (
+            db.query(ProcessedMessage)
+            .filter_by(channel=platform, project_id=project_id, external_id=message_id)
+            .first()
+        )
+        if processed:
+            return processed.conversation_id
 
     parsed = parse_inbound_content(obj.get("content") or {})
     if parsed is None:
@@ -342,15 +445,28 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     inbound_text, content_type, meta = parsed
 
     now = datetime.now(timezone.utc)
-    conversation = (
+    candidates = (
         db.query(Conversation)
         .filter_by(channel=platform, space_id=space_id)
-        .order_by(Conversation.id.desc())
-        .first()
+        .order_by(Conversation.id.asc())
+        .all()
     )
+    conversation = None
+    for candidate in candidates:
+        cmeta = candidate.metadata_json or {}
+        if contact_memory.normalize_project(cmeta.get("project_id")) == project_id:
+            conversation = candidate
+            break
+    if conversation is None:
+        for candidate in candidates:
+            cmeta = candidate.metadata_json or {}
+            if not (cmeta.get("project_id") or "").strip():
+                candidate.metadata_json = {**cmeta, "project_id": project_id}
+                conversation = candidate
+                break
     is_new = conversation is None
     if is_new:
-        trusted = is_trusted_handle(db, peer_handle)
+        trusted = is_trusted_handle(db, peer_handle, platform=platform, project_id=project_id)
         conversation = Conversation(
             channel=platform,
             space_id=space_id,
@@ -363,7 +479,7 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             status="active",
             first_message_at=now,
             last_message_at=now,
-            metadata_json={"platform": platform},
+            metadata_json={"platform": platform, "project_id": project_id},
         )
         db.add(conversation)
         db.flush()
@@ -371,8 +487,9 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
         conversation.agent_id = agent_id
         if sent_by.get("id"):
             conversation.peer_user_id = sent_by.get("id")
+        conversation.metadata_json = {**(conversation.metadata_json or {}), "project_id": project_id}
 
-    trusted_now = conversation.mode == "trusted" or is_trusted_handle(db, peer_handle)
+    trusted_now = is_trusted_handle(db, peer_handle, platform=platform, project_id=project_id)
     if trusted_now:
         conversation.mode = "trusted"
     elif conversation.mode == "trusted":
@@ -395,16 +512,16 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
                 .first()
             )
             if replied:
-                logger.info("[HONEYPOT] Skipping duplicate delivery for %s", peer_handle)
+                logger.info("[HONEYPOT] Skipping duplicate delivery for %s", mask_phone(peer_handle))
                 return conversation.id
 
     if is_new:
         intel.register_contact(db, conversation)
 
-    # Persistent, contact-scoped memory identity (one record per contact).
+    # Persistent, contact-scoped memory identity (one record per contact + project + channel).
     contact = None
     try:
-        contact = contact_memory.get_or_create_contact(db, platform, peer_handle, conversation)
+        contact = contact_memory.get_or_create_contact(db, platform, peer_handle, conversation, project_id=project_id)
     except Exception as exc:
         logger.warning("[MEMORY] Could not load contact memory: %s", exc)
 
@@ -422,6 +539,23 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     conversation.message_count = (conversation.message_count or 0) + 1
     conversation.last_message_at = now
     db.flush()
+
+    # Durable dedupe marker (unique across channel + project + provider message id).
+    if message_id:
+        try:
+            db.add(ProcessedMessage(
+                channel=platform, project_id=project_id, external_id=message_id,
+                conversation_id=conversation.id, message_id=inbound_message.id,
+            ))
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            existing = (
+                db.query(ProcessedMessage)
+                .filter_by(channel=platform, project_id=project_id, external_id=message_id)
+                .first()
+            )
+            return existing.conversation_id if existing else conversation.id
 
     # Honeypot Distribution Center: reliable campaign attribution (dedicated number or reference code).
     if contact is not None:
@@ -493,6 +627,7 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
         intel.register_contact(db, conversation, is_scam=True, scam_type=conversation.scam_type)
 
     # --- Reply ---
+    pending_photo = None
     memory_context = None
     if contact is not None:
         try:
@@ -519,12 +654,22 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             if tracker_due(db, conversation, inbound_text):
                 photo_label = f"IMG_{2100 + (conversation.id * 37 + (conversation.message_count or 0)) % 800}.jpg"
                 link = create_tracked_link(db, conversation, label=photo_label)
-                reply_text = f"{reply_text.rstrip()} {TRACKER_SENTENCE.format(url=intel.build_tracked_url(link.token))}"
-                logger.info("[HONEYPOT] Dropped tracked link %s for conversation %s", link.token, conversation.id)
+                if _image_delivery_mode() == "native":
+                    pending_photo_id = await _upload_native_photo(
+                        conversation.persona_key or persona.key, photo_label,
+                        message_id or f"msg{inbound_message.id}",
+                    )
+                    if pending_photo_id:
+                        pending_photo = (pending_photo_id, photo_label, intel.build_tracked_url(link.token))
+                    else:
+                        reply_text = f"{reply_text.rstrip()} {TRACKER_SENTENCE.format(url=intel.build_tracked_url(link.token))}"
+                else:
+                    reply_text = f"{reply_text.rstrip()} {TRACKER_SENTENCE.format(url=intel.build_tracked_url(link.token))}"
+                logger.info("[HONEYPOT] Prepared photo %s for conversation %s", photo_label, conversation.id)
 
     delay = compute_reply_delay(reply_text)
     if delay > 0:
-        logger.info("[HONEYPOT] Waiting %.1fs before replying to %s", delay, peer_handle)
+        logger.info("[HONEYPOT] Waiting %.1fs before replying to %s", delay, mask_phone(peer_handle))
         await asyncio.sleep(delay)
 
     sent = await _send_reply(conversation, reply_text, message_id or f"msg{inbound_message.id}")
@@ -554,10 +699,46 @@ async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
             except Exception as exc:
                 logger.warning("[MEMORY] Could not store outbound memory: %s", exc)
 
+    # Native Photon attachment delivery (neutral filename, idempotent).
+    if pending_photo is not None:
+        attachment_id, photo_label, fallback_url = pending_photo
+        photo_sent = await _send_native_photo(
+            conversation, attachment_id, message_id or f"msg{inbound_message.id}",
+        )
+        if photo_sent is None:
+            # Fall back to the tracked link text so the photo is still delivered.
+            fallback_text = TRACKER_SENTENCE.format(url=fallback_url)
+            photo_sent = await _send_reply(conversation, fallback_text, f"photo-{message_id or inbound_message.id}")
+            photo_text = fallback_text
+        else:
+            photo_text = f"[sent photo {photo_label}]"
+        if photo_sent is not None or not photon_client.configured:
+            outbound_photo = ConversationMessage(
+                conversation_id=conversation.id,
+                direction="outbound",
+                sender_handle=None,
+                text=photo_text,
+                content_type="attachment" if photo_sent is not None else "text",
+                external_id=(photo_sent or {}).get("id") if isinstance(photo_sent, dict) else None,
+                meta={"persona": conversation.persona_key, "mode": conversation.mode,
+                      "native_attachment_id": attachment_id, "filename": photo_label,
+                      "sent": photo_sent is not None},
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(outbound_photo)
+            conversation.message_count = (conversation.message_count or 0) + 1
+            conversation.last_message_at = outbound_photo.created_at
+            db.flush()
+            if contact is not None:
+                try:
+                    contact_memory.ingest_outbound(db, contact, conversation, outbound_photo, photo_text)
+                except Exception as exc:
+                    logger.warning("[MEMORY] Could not store outbound photo memory: %s", exc)
+
     db.commit()
     logger.info(
         "[HONEYPOT] %s/%s %s -> persona=%s mode=%s score=%.2f msgs=%s",
-        platform, conversation.id, peer_handle, conversation.persona_key,
+        platform, conversation.id, mask_phone(peer_handle), conversation.persona_key,
         conversation.mode, conversation.scam_score or 0.0, conversation.message_count,
     )
     return conversation.id

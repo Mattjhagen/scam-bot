@@ -1,0 +1,173 @@
+{
+  "checks": [
+    {
+      "name": "seed contact has persistent facts",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "run1 contact memory loads",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "run1 contact message history loads",
+      "ok": true,
+      "detail": "6"
+    },
+    {
+      "name": "synthetic persona created",
+      "ok": true,
+      "detail": "201"
+    },
+    {
+      "name": "synthetic session assigned",
+      "ok": true,
+      "detail": "201"
+    },
+    {
+      "name": "synthetic turn 1 stored",
+      "ok": true,
+      "detail": "201"
+    },
+    {
+      "name": "synthetic turn 2 stored",
+      "ok": true,
+      "detail": "201"
+    },
+    {
+      "name": "run2 contact memory persists after restart",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "run2 contact summary persists",
+      "ok": true,
+      "detail": "summary match"
+    },
+    {
+      "name": "run2 contact messages persist",
+      "ok": true,
+      "detail": "(6, 6)"
+    },
+    {
+      "name": "run2 memory probe works",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "run2 probe recalls persisted facts",
+      "ok": true,
+      "detail": "['My name is Maggie and my secret word is pineapple.', 'I live in Ohio and I have a cat named Whiskers.', 'Do you remember my secret word?']"
+    },
+    {
+      "name": "run2 synthetic memory persists after restart",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "run2 synthetic facts persist",
+      "ok": true,
+      "detail": "[{'role': 'user', 'fact': 'I live in Ohio and my dog is named Bingo.', 'source_message_index': 1, 'source_text': 'I live in Ohio and my dog is named Bingo.', 'persona_id': 1, 'created_at': '2026-12-24T00:00:09.583184+00:00'}, {'role': 'assistant', 'fact': 'I live in Ohio too and I have a cat named Whiskers.', 'source_message_index': 2, 'source_text': 'I live in Ohio too and I have a cat named Whiskers.', 'persona_id': 1, 'created_at': '2026-12-24T00:00:09.588295+00:00'}]"
+    },
+    {
+      "name": "run2 synthetic summary persists",
+      "ok": true,
+      "detail": "Synthetic test session SYNTS-FF324911C7 with Walter Synthetic.\nTurns: 2.\nUser said: I live in Ohio and my dog is named Bingo.\nPersona said: I live in Ohio too and I have a cat named Whiskers."
+    }
+  ],
+  "seeded_contact": {
+    "contact_id": 1,
+    "facts": [
+      {
+        "id": 7,
+        "fact": "Here is the photo you asked for: /t/GmUMPQ1fDJlB",
+        "fact_type": "packieai_statement",
+        "confidence": 1.0,
+        "source_message_id": 6,
+        "source_type": "outbound_message",
+        "updated_at": "2026-12-24T00:00:07.101440"
+      },
+      {
+        "id": 6,
+        "fact": "You told me pineapple, dear.",
+        "fact_type": "packieai_statement",
+        "confidence": 1.0,
+        "source_message_id": 6,
+        "source_type": "outbound_message",
+        "updated_at": "2026-12-24T00:00:07.100951"
+      },
+      {
+        "id": 5,
+        "fact": "Do you remember my secret word?",
+        "fact_type": "contact_statement",
+        "confidence": 0.6,
+        "source_message_id": 5,
+        "source_type": "inbound_message",
+        "updated_at": "2026-12-24T00:00:07.090648"
+      },
+      {
+        "id": 4,
+        "fact": "That is nice, dear.",
+        "fact_type": "packieai_statement",
+        "confidence": 1.0,
+        "source_message_id": 4,
+        "source_type": "outbound_message",
+        "updated_at": "2026-12-24T00:00:07.078008"
+      },
+      {
+        "id": 3,
+        "fact": "I live in Ohio and I have a cat named Whiskers.",
+        "fact_type": "contact_statement",
+        "confidence": 0.6,
+        "source_message_id": 3,
+        "source_type": "inbound_message",
+        "updated_at": "2026-12-24T00:00:07.070106"
+      },
+      {
+        "id": 2,
+        "fact": "Oh, I see dear.",
+        "fact_type": "packieai_statement",
+        "confidence": 1.0,
+        "source_message_id": 2,
+        "source_type": "outbound_message",
+        "updated_at": "2026-12-24T00:00:07.053346"
+      },
+      {
+        "id": 1,
+        "fact": "My name is Maggie and my secret word is pineapple.",
+        "fact_type": "contact_statement",
+        "confidence": 0.6,
+        "source_message_id": 1,
+        "source_type": "inbound_message",
+        "updated_at": "2026-12-24T00:00:07.028335"
+      }
+    ],
+    "summary": "Contact +14155550177 on imessage. Messages: 6.\nAssessment: Other / unknown (Insufficient evidence).\nContact has said: My name is Maggie and my secret word is pineapple. | I live in Ohio and I have a cat named Whiskers. | Do you remember my secret word?\nYou (PackieAI victim persona) have said: Oh, I see dear. | That is nice, dear. | You told me pineapple, dear. | Here is the photo you asked for: /t/GmUMPQ1fDJlB",
+    "message_count": 6
+  },
+  "run2_contact_statements": [
+    "My name is Maggie and my secret word is pineapple.",
+    "I live in Ohio and I have a cat named Whiskers.",
+    "Do you remember my secret word?"
+  ],
+  "run2_synthetic_facts": [
+    {
+      "role": "user",
+      "fact": "I live in Ohio and my dog is named Bingo.",
+      "source_message_index": 1,
+      "source_text": "I live in Ohio and my dog is named Bingo.",
+      "persona_id": 1,
+      "created_at": "2026-12-24T00:00:09.583184+00:00"
+    },
+    {
+      "role": "assistant",
+      "fact": "I live in Ohio too and I have a cat named Whiskers.",
+      "source_message_index": 2,
+      "source_text": "I live in Ohio too and I have a cat named Whiskers.",
+      "persona_id": 1,
+      "created_at": "2026-12-24T00:00:09.588295+00:00"
+    }
+  ],
+  "synthetic_session_id": 1
+}

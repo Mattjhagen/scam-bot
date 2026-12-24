@@ -21,7 +21,9 @@ from .api.synthetic_routes import router as synthetic_router
 from .api.security_routes import router as security_router
 from .api.distribution_routes import router as distribution_router
 from .api.showcase_routes import router as showcase_router
+from .api.memory_routes import router as memory_router
 from .core.cf_access import cloudflare_access_middleware
+from .core.log_redaction import install_log_redaction
 from .core.security import security_middleware
 from .messaging.personas import seed_personas
 
@@ -31,6 +33,7 @@ logging.basicConfig(
     level=logging.INFO if not settings.DEBUG else logging.DEBUG,
     format="%(asctime)s %(levelname)s [scambot] %(name)s: %(message)s",
 )
+install_log_redaction()
 logger = logging.getLogger("scambot")
 
 
@@ -96,6 +99,7 @@ app.include_router(messaging_router)
 app.include_router(admin_router)
 app.include_router(platform_router)
 app.include_router(contact_router)
+app.include_router(memory_router)
 app.include_router(settings_router)
 app.include_router(synthetic_router)
 app.include_router(security_router)

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
-from ..core.models import SyntheticPersona, SyntheticTestSession
+from ..core.models import SyntheticPersona, SyntheticSessionMemory, SyntheticTestSession
 from ..integrations import fakeaddressgenerator as fag
 from ..synthetic import persona_manager
 from .routes import API_KEY_HEADER, _require_api_key
@@ -116,11 +116,41 @@ def list_synthetic_sessions(limit: int = Query(100, ge=1, le=500), db: Session =
     return {"items": persona_manager.list_sessions(db, limit), "notice": "Test conversations only. They are not real messages."}
 
 
+@router.post("/api/synthetic/sessions/{session_id}/messages", status_code=201, dependencies=[Depends(_auth)])
+def add_synthetic_session_message(session_id: int, payload: dict = None, db: Session = Depends(get_db)):
+    """Authorized QA/demo simulation turn. Keeps persona state and facts per session."""
+    session = db.query(SyntheticTestSession).filter_by(id=session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Synthetic test session not found")
+    payload = payload or {}
+    try:
+        persona_manager.append_simulation_message(
+            db, session,
+            role=str(payload.get("role") or "user"),
+            text=str(payload.get("text") or ""),
+            persona_key=payload.get("persona_key"),
+        )
+    except persona_manager.SyntheticPersonaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    data = persona_manager.serialize_session(session)
+    data["memory"] = persona_manager.serialize_session_memory(db, session)
+    return data
+
+
+@router.get("/api/synthetic/sessions/{session_id}/memory", dependencies=[Depends(_auth)])
+def get_synthetic_session_memory(session_id: int, db: Session = Depends(get_db)):
+    session = db.query(SyntheticTestSession).filter_by(id=session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Synthetic test session not found")
+    return persona_manager.serialize_session_memory(db, session)
+
+
 @router.delete("/api/synthetic/sessions/{session_id}", dependencies=[Depends(_auth)])
 def delete_synthetic_session(session_id: int, db: Session = Depends(get_db)):
     session = db.query(SyntheticTestSession).filter_by(id=session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Synthetic test session not found")
+    db.query(SyntheticSessionMemory).filter_by(session_id=session.id).delete()
     db.delete(session)
     db.commit()
     return {"deleted": True, "id": session_id}

@@ -426,6 +426,7 @@
         tbody tr:last-child td { border-bottom: none; }
         .table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
         .table-wrap { overflow-x: auto; }
+        .memory-table { min-width: 680px; }
 
         /* ============================================================
            Badges, chips, severity
@@ -1369,6 +1370,29 @@
             <div class="spread"><h2 id="contact-detail-title">Contact</h2><button class="btn btn-sm btn-ghost" onclick="document.getElementById('contact-detail-card').style.display='none'">Close</button></div>
             <div id="contact-detail"></div>
         </div>
+        <div class="card">
+            <h2>Trusted Senders</h2>
+            <p class="muted">Trusted identifiers get a plain reply instead of a persona. They are stored in the database and can be added or removed here.</p>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="trusted-identifier" placeholder="Phone number or email">
+                <input class="search-box" id="trusted-platform" placeholder="Platform (or *)" value="*">
+                <input class="search-box" id="trusted-label" placeholder="Label (optional)">
+                <button class="btn btn-sm" onclick="addTrustedSender()">Add trusted sender</button>
+            </div>
+            <div class="table-wrap"><table class="memory-table"><thead><tr><th>Identifier</th><th>Platform</th><th>Project</th><th>Label</th><th>Enabled</th><th></th></tr></thead><tbody id="trusted-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody></table></div>
+        </div>
+        <div class="card">
+            <h2>Data Retention &amp; Deletion</h2>
+            <p class="muted">0 days keeps data forever. Retention removes old messages and facts, never cases or evidence. Run a dry run before deleting.</p>
+            <div class="row" style="margin-bottom:10px">
+                <input class="search-box" id="ret-message-days" type="number" min="0" placeholder="Message retention days">
+                <input class="search-box" id="ret-fact-days" type="number" min="0" placeholder="Fact retention days">
+                <button class="btn btn-sm" onclick="saveRetention()">Save policy</button>
+                <button class="btn btn-sm btn-ghost" onclick="runRetention(true)">Dry run</button>
+                <button class="btn btn-sm btn-danger" onclick="runRetention(false)">Run retention now</button>
+            </div>
+            <div id="retention-detail" class="muted"></div>
+        </div>
     </div>
 
     <!-- Synthetic Personas (development / QA only) -->
@@ -1843,7 +1867,7 @@ function showTab(name, el) {
     if (name === 'graph') loadGraph();
     if (name === 'vault') loadEvidence();
     if (name === 'cases') loadCases();
-    if (name === 'contacts') loadContacts();
+    if (name === 'contacts') { loadContacts(); loadMemoryPolicy(); }
     if (name === 'synthetic') loadSynthetic();
     if (name === 'security') loadSecurity();
     if (name === 'distribution') loadDistribution();
@@ -2863,11 +2887,18 @@ async function openContact(contactId) {
             '<p class="muted">First detected: ' + esc(fmtDate(cls.first_detected_at)) + ' | Last classified: ' + esc(fmtDate(cls.last_classified_at)) + '. This is an assessment, not a legal determination.</p>' +
             '<button class="btn btn-sm btn-ghost" onclick="reclassifyContact(' + c.id + ')">Re-classify now</button>' +
             '<h3>Long-term memory summary</h3><div class="form-row"><textarea readonly>' + esc(mem.long_term_summary || 'No summary yet.') + '</textarea></div>' +
-            '<p class="muted">Memory updated: ' + esc(fmtDate(mem.last_updated)) + '</p>' +
+            '<p class="muted">Memory updated: ' + esc(fmtDate(mem.last_updated)) + ' | Project: ' + esc(c.project_id || '(legacy)') + '</p>' +
+            '<h3>Rolling summary segments</h3>' + ((c.memory_detail && c.memory_detail.summary_segments || []).length ? '<div class="table-wrap"><table class="memory-table"><thead><tr><th>Messages</th><th>Summary</th><th>Created</th></tr></thead><tbody>' + c.memory_detail.summary_segments.map(s => '<tr><td>#' + s.start_message_id + ' - #' + s.end_message_id + ' (' + s.message_count + ')</td><td>' + esc(s.summary || '') + '</td><td>' + esc(fmtDate(s.created_at)) + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="muted" style="margin-bottom:10px">No compressed segments yet.</div>') +
+            '<h3>Remembered facts (with source messages)</h3>' + ((facts.all || []).length ? '<div class="table-wrap"><table class="memory-table"><thead><tr><th>Fact</th><th>Type</th><th>Confidence</th><th>Source message</th><th>Updated</th></tr></thead><tbody>' + facts.all.map(f => '<tr><td>' + esc(f.fact) + '</td><td>' + esc(f.fact_type) + '</td><td>' + Math.round((f.confidence || 0) * 100) + '%</td><td>' + (f.source_message_id ? '#' + f.source_message_id + ' (' + esc(f.source_type || '') + ')' : 'none') + '</td><td>' + esc(fmtDate(f.updated_at)) + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="muted" style="margin-bottom:10px">No facts yet.</div>') +
             '<h3>What the contact said</h3>' + list(facts.contact_statements) +
             '<h3>What PackieAI (victim persona) said</h3>' + list(facts.packieai_statements) +
             '<h3>Unresolved topics</h3>' + list(mem.unresolved_topics) +
             '<h3>Shared indicators</h3>' + list(facts.shared_indicators) +
+            '<h3>Authorized testing controls</h3>' +
+            '<div class="row" style="margin-bottom:8px"><input class="search-box" id="probe-query" placeholder="Recall test query (no message is sent)">' +
+            '<button class="btn btn-sm" onclick="probeContactMemory(' + c.id + ')">Test memory recall</button>' +
+            '<button class="btn btn-sm btn-danger" onclick="deleteContactMemory(' + c.id + ')">Delete memory</button></div>' +
+            '<div id="probe-result" class="muted"></div>' +
             '<h3>Message history</h3>' +
             '<div class="row" style="margin-bottom:8px">' +
             '<select id="cm-direction"><option value="">All messages</option><option value="inbound">Incoming (contact)</option><option value="outbound">Outgoing (PackieAI)</option></select>' +
@@ -2876,8 +2907,8 @@ async function openContact(contactId) {
             '<input class="search-box" id="cm-end" type="date" title="To date">' +
             '<button class="btn btn-sm btn-ghost" onclick="loadContactMessages(' + c.id + ')">Filter</button></div>' +
             '<div id="contact-messages"><div class="empty-state">Loading...</div></div>' +
-            '<h3>Classification history</h3>' + ((c.classification_history || []).length ? '<table><thead><tr><th>When</th><th>Category</th><th>Confidence</th><th>Assessment</th><th>Current</th><th>Supporting messages</th></tr></thead><tbody>' +
-                c.classification_history.map(h => '<tr><td>' + esc(fmtDate(h.created_at)) + '</td><td>' + esc(h.display_name || h.category) + (h.is_primary ? ' <span class="badge badge-ch">primary</span>' : '') + '</td><td>' + Math.round((h.confidence || 0) * 100) + '%</td><td>' + esc(h.label) + '</td><td>' + (h.is_current ? 'yes' : 'no') + '</td><td>' + (h.supporting_message_ids || []).map(x => '#' + x).join(', ') + '</td></tr>').join('') + '</tbody></table>' : '<div class="muted">No classification history.</div>');
+            '<h3>Classification history</h3>' + ((c.classification_history || []).length ? '<div class="table-wrap"><table class="memory-table"><thead><tr><th>When</th><th>Category</th><th>Confidence</th><th>Assessment</th><th>Current</th><th>Supporting messages</th></tr></thead><tbody>' +
+                c.classification_history.map(h => '<tr><td>' + esc(fmtDate(h.created_at)) + '</td><td>' + esc(h.display_name || h.category) + (h.is_primary ? ' <span class="badge badge-ch">primary</span>' : '') + '</td><td>' + Math.round((h.confidence || 0) * 100) + '%</td><td>' + esc(h.label) + '</td><td>' + (h.is_current ? 'yes' : 'no') + '</td><td>' + (h.supporting_message_ids || []).map(x => '#' + x).join(', ') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="muted">No classification history.</div>');
         if (c.case) {
             html += '<h3>Investigation case ' + esc(c.case.case_number) + ' (' + esc(c.case.status) + ')</h3>' +
                 '<div class="chips"><span class="chip">Status: <b>' + esc(c.case.status) + '</b></span><span class="chip">Priority: <b>' + esc(c.case.priority) + '</b></span>' +
@@ -2905,8 +2936,8 @@ async function loadContactMessages(contactId) {
         if (start) params.set('start', start);
         if (end) params.set('end', end + 'T23:59:59');
         const data = await api('/api/contacts/' + contactId + '/messages?' + params.toString());
-        box.innerHTML = data.items.length ? '<table><thead><tr><th>When</th><th>Direction</th><th>Conversation</th><th>Message</th></tr></thead><tbody>' +
-            data.items.map(m => '<tr><td>' + esc(fmtDate(m.created_at)) + '</td><td>' + (m.direction === 'inbound' ? '<span class="badge badge-scam">contact</span>' : '<span class="badge badge-safe">PackieAI</span>') + '</td><td>#' + m.conversation_id + '</td><td>' + esc(m.text || '') + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty-state">No messages match this filter.</div>';
+        box.innerHTML = data.items.length ? '<div class="table-wrap"><table class="memory-table"><thead><tr><th>When</th><th>Direction</th><th>Conversation</th><th>Message</th></tr></thead><tbody>' +
+            data.items.map(m => '<tr><td>' + esc(fmtDate(m.created_at)) + '</td><td>' + (m.direction === 'inbound' ? '<span class="badge badge-scam">contact</span>' : '<span class="badge badge-safe">PackieAI</span>') + '</td><td>#' + m.conversation_id + '</td><td>' + esc(m.text || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="empty-state">No messages match this filter.</div>';
     } catch (err) { box.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>'; }
 }
 
@@ -2914,6 +2945,75 @@ async function reclassifyContact(contactId) {
     try {
         await api('/api/contacts/' + contactId + '/classify', { method: 'POST' });
         showToast('Classification updated'); openContact(contactId); loadContacts();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function probeContactMemory(contactId) {
+    const box = document.getElementById('probe-result');
+    try {
+        const query = (document.getElementById('probe-query').value || '').trim();
+        const data = await api('/api/memory/testing/probe', { method: 'POST', body: JSON.stringify({ contact_id: contactId, query }) });
+        box.innerHTML = '<div class="chips"><span class="chip">History: <b>' + (data.has_history ? 'yes' : 'no') + '</b></span>' +
+            '<span class="chip">Returning: <b>' + (data.returning ? 'yes' : 'no') + '</b></span>' +
+            '<span class="chip">Relevant earlier: <b>' + data.relevant_history_count + '</b></span>' +
+            '<span class="chip">Isolation check: <b>' + (data.isolation_ok ? 'OK' : 'LEAK') + '</b></span></div>' +
+            '<p class="muted">Read-only test. No message was sent.</p>';
+    } catch (err) { box.textContent = err.message; }
+}
+
+async function deleteContactMemory(contactId) {
+    const confirmed = await confirmAction('Delete remembered facts and summaries for this contact? Message history stays unless you choose to delete it next.', { title: 'Delete contact memory', confirmLabel: 'Delete memory' });
+    if (!confirmed) return;
+    const messages = await confirmAction('Also delete this contact message history? Choose Cancel to keep the message history.', { title: 'Delete message history', confirmLabel: 'Delete messages', danger: false });
+    try {
+        const data = await api('/api/contacts/' + contactId + '/memory?delete_messages=' + (messages ? 'true' : 'false'), { method: 'DELETE' });
+        showToast('Deleted memory: ' + JSON.stringify(data.deleted)); openContact(contactId); loadContacts();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function loadMemoryPolicy() {
+    try {
+        const [trusted, retention] = await Promise.all([api('/api/memory/trusted-senders'), api('/api/memory/retention')]);
+        document.getElementById('ret-message-days').value = retention.message_retention_days;
+        document.getElementById('ret-fact-days').value = retention.fact_retention_days;
+        document.getElementById('retention-detail').textContent = 'Deletion enabled: ' + (retention.deletion_enabled ? 'yes' : 'no') + '. Updated: ' + fmtDate(retention.updated_at);
+        document.getElementById('trusted-body').innerHTML = (trusted.items || []).length ? trusted.items.map(t => '<tr><td>' + esc(t.identifier) + '</td><td>' + esc(t.platform) + '</td><td>' + esc(t.project_id || '-') + '</td><td>' + esc(t.label || '') + '</td><td>' + (t.enabled ? 'yes' : 'no') + '</td><td><button class="btn btn-sm btn-danger" onclick="deleteTrustedSender(' + t.id + ')">Remove</button></td></tr>').join('') : '<tr><td colspan="6" class="empty-state">No trusted senders in the database.</td></tr>';
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function addTrustedSender() {
+    try {
+        await api('/api/memory/trusted-senders', { method: 'POST', body: JSON.stringify({
+            identifier: document.getElementById('trusted-identifier').value.trim(),
+            platform: document.getElementById('trusted-platform').value.trim() || '*',
+            label: document.getElementById('trusted-label').value.trim(),
+        }) });
+        document.getElementById('trusted-identifier').value = ''; document.getElementById('trusted-label').value = '';
+        showToast('Trusted sender added'); loadMemoryPolicy();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function deleteTrustedSender(id) {
+    if (!(await confirmAction('Remove this trusted sender? Their messages will use the persona mode again.', { title: 'Remove trusted sender', confirmLabel: 'Remove' }))) return;
+    try { await api('/api/memory/trusted-senders/' + id, { method: 'DELETE' }); showToast('Trusted sender removed'); loadMemoryPolicy(); }
+    catch (err) { showToast(err.message, 'error'); }
+}
+
+async function saveRetention() {
+    try {
+        await api('/api/memory/retention', { method: 'PUT', body: JSON.stringify({
+            message_retention_days: parseInt(document.getElementById('ret-message-days').value || '0', 10),
+            fact_retention_days: parseInt(document.getElementById('ret-fact-days').value || '0', 10),
+        }) });
+        showToast('Retention policy saved'); loadMemoryPolicy();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function runRetention(dryRun) {
+    if (!dryRun && !(await confirmAction('Run retention now? Old messages and facts will be deleted. This cannot be undone. Cases and evidence are not deleted.', { title: 'Run retention', confirmLabel: 'Delete old data' }))) return;
+    try {
+        const data = await api('/api/memory/retention/run', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) });
+        showToast((dryRun ? 'Dry run: ' : 'Deleted: ') + JSON.stringify(data.deleted)); loadContacts();
     } catch (err) { showToast(err.message, 'error'); }
 }
 
@@ -3952,7 +4052,7 @@ function showTab(name, el) {
     if (name === 'graph') loadGraph();
     if (name === 'vault') loadEvidence();
     if (name === 'cases') loadCases();
-    if (name === 'contacts') loadContacts();
+    if (name === 'contacts') { loadContacts(); loadMemoryPolicy(); }
     if (name === 'synthetic') loadSynthetic();
     if (name === 'security') loadSecurity();
     if (name === 'distribution') loadDistribution();

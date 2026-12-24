@@ -19,6 +19,7 @@ from ..core.models import (
     Conversation,
     ConversationMessage,
     MemoryFact,
+    MemorySummarySegment,
 )
 from ..messaging import intel
 from ..intelligence import scam_classifier
@@ -64,20 +65,47 @@ def _new_contact_uid() -> str:
     return "CT-" + secrets.token_hex(5).upper()
 
 
+def normalize_project(project_id: Optional[str]) -> str:
+    value = (project_id or settings.PHOTON_PROJECT_ID or "").strip()
+    return value
+
+
 def get_or_create_contact(
     db: Session,
     platform: str,
     handle: str,
     conversation: Optional[Conversation] = None,
     commit: bool = False,
+    project_id: Optional[str] = None,
 ) -> Contact:
+    """One persistent identity per (sender handle, platform, project).
+
+    A legacy contact with no project in its metadata adopts the first project that
+    contacts it. Contacts with a different project stay separate so memory is isolated.
+    """
     normalized = normalize_handle(handle)
     platform = (platform or "imessage").lower()
-    contact = (
+    project = normalize_project(project_id)
+    candidates = (
         db.query(Contact)
         .filter_by(normalized_phone=normalized, platform=platform)
-        .first()
+        .order_by(Contact.id.asc())
+        .all()
     )
+    contact = None
+    for candidate in candidates:
+        meta = candidate.metadata_json or {}
+        if normalize_project(meta.get("project_id")) == project:
+            contact = candidate
+            break
+    if contact is None:
+        # Adopt one legacy row that has no project recorded yet.
+        for candidate in candidates:
+            meta = candidate.metadata_json or {}
+            if not (meta.get("project_id") or "").strip():
+                candidate.metadata_json = {**meta, "project_id": project}
+                contact = candidate
+                break
     now = _utcnow()
     if contact is None:
         contact = Contact(
@@ -88,7 +116,7 @@ def get_or_create_contact(
             display_name=(conversation.peer_display_name if conversation else None),
             first_seen_at=now,
             last_seen_at=now,
-            metadata_json={},
+            metadata_json={"project_id": project},
         )
         db.add(contact)
         db.flush()
@@ -99,7 +127,11 @@ def get_or_create_contact(
         if conversation and conversation.peer_display_name and not contact.display_name:
             contact.display_name = conversation.peer_display_name
     if conversation is not None:
-        conversation.metadata_json = {**(conversation.metadata_json or {}), "contact_id": contact.id}
+        conversation.metadata_json = {
+            **(conversation.metadata_json or {}),
+            "contact_id": contact.id,
+            "project_id": project,
+        }
         if conversation.channel:
             contact.phone_number = contact.phone_number or (handle if raw_is_phone(handle) else None)
     if conversation is not None and conversation.mode != "trusted" and not contact.case_id:
@@ -260,8 +292,57 @@ def contact_message_count(db: Session, contact: Contact) -> int:
     return db.query(ConversationMessage).filter(ConversationMessage.conversation_id.in_(conv_ids)).count()
 
 
+def _update_rolling_segments(db: Session, contact: Contact) -> list[MemorySummarySegment]:
+    """Compress older messages into compact rolling segments to save prompt tokens."""
+    conv_ids = [c.id for c in contact_conversations(db, contact)]
+    if not conv_ids:
+        return []
+    recent_limit = max(2, settings.MEMORY_RECENT_MESSAGES)
+    messages = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.conversation_id.in_(conv_ids))
+        .order_by(ConversationMessage.id.asc())
+        .all()
+    )
+    earlier = messages[:-recent_limit] if len(messages) > recent_limit else []
+    if not earlier:
+        return []
+    chunk_size = max(5, int(getattr(settings, "MEMORY_SEGMENT_MESSAGES", 20)))
+    segments = db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
+    existing_ends = {s.end_message_id for s in segments}
+    for start in range(0, len(earlier), chunk_size):
+        chunk = earlier[start:start + chunk_size]
+        end_id = chunk[-1].id
+        if end_id in existing_ends:
+            continue
+        lines = []
+        for m in chunk:
+            who = "Contact" if m.direction == "inbound" else "You"
+            text = " ".join((m.text or "").split())[:160]
+            if text:
+                lines.append(f"{who}: {text}")
+        if not lines:
+            continue
+        db.add(MemorySummarySegment(
+            contact_id=contact.id,
+            start_message_id=chunk[0].id,
+            end_message_id=end_id,
+            message_count=len(chunk),
+            summary=" | ".join(lines)[:2000],
+        ))
+        existing_ends.add(end_id)
+    db.flush()
+    keep = max(1, int(getattr(settings, "MEMORY_ROLLING_SEGMENTS", 8)))
+    all_segments = db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
+    for old in all_segments[:-keep]:
+        db.delete(old)
+    db.flush()
+    return db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
+
+
 def rebuild_summary(db: Session, contact: Contact, memory: ContactMemory) -> None:
     """Deterministic, incremental summary. Source messages stay untouched."""
+    segments = _update_rolling_segments(db, contact)
     facts = (
         db.query(MemoryFact).filter_by(contact_id=contact.id)
         .order_by(MemoryFact.updated_at.desc(), MemoryFact.id.desc()).limit(max(20, settings.MEMORY_MAX_FACTS)).all()
@@ -296,6 +377,10 @@ def rebuild_summary(db: Session, contact: Contact, memory: ContactMemory) -> Non
         lines.append("Claims / requests to verify: " + " | ".join(unverified))
     if indicators:
         lines.append("Shared indicators: " + " | ".join(indicators))
+    if segments:
+        lines.append("Earlier conversation segments (compressed):")
+        for seg in segments[-4:]:
+            lines.append(f"- messages {seg.start_message_id}-{seg.end_message_id}: {(seg.summary or '')[:400]}")
     unresolved = memory.unresolved_topics or []
     if unresolved:
         lines.append("Unresolved topics: " + " | ".join(u.get("text", "") for u in unresolved if isinstance(u, dict)))
@@ -407,6 +492,7 @@ def serialize_memory(db: Session, contact: Contact) -> dict:
             "summary_message_count": memory.summary_message_count or 0,
             "last_updated": memory.last_updated.isoformat() if memory.last_updated else None,
         },
+        "project_id": normalize_project((contact.metadata_json or {}).get("project_id")),
         "facts": {
             "contact_statements": [f.fact for f in facts if f.fact_type == "contact_statement"],
             "packieai_statements": [f.fact for f in facts if f.fact_type == "packieai_statement"],
@@ -414,9 +500,16 @@ def serialize_memory(db: Session, contact: Contact) -> dict:
             "verified_facts": [f.fact for f in facts if f.fact_type == "verified_fact"],
             "unverified_claims": [f.fact for f in facts if f.fact_type == "unverified_claim"],
             "all": [{"id": f.id, "fact": f.fact, "fact_type": f.fact_type, "confidence": f.confidence,
-                     "source_message_id": f.source_message_id,
+                     "source_message_id": f.source_message_id, "source_type": f.source_type,
                      "updated_at": f.updated_at.isoformat() if f.updated_at else None} for f in facts],
         },
+        "summary_segments": [
+            {"id": s.id, "start_message_id": s.start_message_id, "end_message_id": s.end_message_id,
+             "message_count": s.message_count, "summary": s.summary,
+             "created_at": s.created_at.isoformat() if s.created_at else None}
+            for s in db.query(MemorySummarySegment).filter_by(contact_id=contact.id)
+            .order_by(MemorySummarySegment.id.asc()).all()
+        ],
     }
 
 

@@ -11,6 +11,8 @@ os.environ.setdefault("SEND_SMS_NOTES", "false")
 os.environ.setdefault("RECORD_CALLS", "false")
 os.environ.setdefault("API_KEY", "test-api-key")
 os.environ.setdefault("TWILIO_AUTH_TOKEN", "test_twilio_token")
+os.environ.setdefault("CF_ACCESS_TEAM_DOMAIN", "")
+os.environ.setdefault("CF_ACCESS_AUD", "")
 
 
 def _ensure_test_dirs():

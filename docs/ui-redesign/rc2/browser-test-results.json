@@ -1,0 +1,187 @@
+{
+  "checks": [
+    {
+      "name": "desktop dark dashboard loaded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "health pill reports healthy",
+      "ok": true,
+      "detail": "System healthy"
+    },
+    {
+      "name": "overview KPIs visible",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "contact seeded row visible",
+      "ok": true,
+      "detail": "+14025550142\timessage\tOther / unknown\nInsufficient evidence (0%)\n\tInsufficient evidence\t#1\t38\t12/23/2026, 11:54:25 PM\tPr"
+    },
+    {
+      "name": "trusted senders card present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "retention card present",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "trusted sender added via UI",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "custom confirm dialog opens for remove trusted sender",
+      "ok": true,
+      "detail": "Remove trusted sender"
+    },
+    {
+      "name": "cancel keeps trusted sender",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "trusted sender removed via confirm dialog",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "retention dry run API ok",
+      "ok": true,
+      "detail": "{'messages': 0, 'facts': 0, 'summary_segments': 0}"
+    },
+    {
+      "name": "contact detail contains 'Long-term memory summary'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "contact detail contains 'Rolling summary segments'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "contact detail contains 'Remembered facts (with source messages)'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "contact detail contains 'Authorized testing controls'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "contact detail contains 'Margaret'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "contact detail contains 'Ohio'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "memory probe API isolation ok",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "probe result shows read-only and isolation",
+      "ok": true,
+      "detail": "History: yesReturning: noRelevant earlier: 1Isolation check: OKRead-only test. No message was sent."
+    },
+    {
+      "name": "custom confirm dialog opens for delete memory",
+      "ok": true,
+      "detail": "Delete contact memory"
+    },
+    {
+      "name": "delete memory cancel keeps data",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "theme set to light",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light theme background differs",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile overview has no horizontal overflow",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "mobile contacts has no horizontal overflow",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "mobile memory cards visible",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile trusted table scrolls horizontally",
+      "ok": true,
+      "detail": "{'cw': 326, 'sw': 680, 'ox': 'auto'}"
+    },
+    {
+      "name": "mobile memory probe ok",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "theme set to light",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile light contacts has no horizontal overflow",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "mobile light trusted table scrolls horizontally",
+      "ok": true,
+      "detail": "{'cw': 326, 'sw': 680, 'ox': 'auto'}"
+    },
+    {
+      "name": "no external network requests",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "no console errors",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "no page errors",
+      "ok": true,
+      "detail": "[]"
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "external_requests": [],
+  "screenshots": [
+    "docs/ui-redesign/rc2/overview-desktop-dark.png",
+    "docs/ui-redesign/rc2/contacts-memory-desktop-dark.png",
+    "docs/ui-redesign/rc2/contact-detail-desktop-dark.png",
+    "docs/ui-redesign/rc2/contacts-memory-desktop-light.png",
+    "docs/ui-redesign/rc2/overview-desktop-light.png",
+    "docs/ui-redesign/rc2/contacts-memory-mobile-dark.png",
+    "docs/ui-redesign/rc2/contact-detail-mobile-dark.png",
+    "docs/ui-redesign/rc2/contacts-memory-mobile-light.png"
+  ]
+}
