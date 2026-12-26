@@ -1069,7 +1069,7 @@
                     </div>
                     <div class="row" style="justify-content:space-between">
                         <span class="muted" id="inbox-count">Loading...</span>
-                        <button class="btn btn-sm btn-ghost" type="button" id="reveal-toggle" onclick="toggleReveal()" title="Show or hide phone numbers and handles">Reveal identifiers</button>
+                        <button class="btn btn-sm btn-ghost reveal-toggle" type="button" id="reveal-toggle-inbox" onclick="toggleReveal()" title="Show or hide phone numbers and handles">Reveal identifiers</button>
                     </div>
                 </div>
                 <div class="inbox-list" id="inbox-list" role="listbox" aria-label="Conversations">
@@ -3899,7 +3899,7 @@ function maskIdentifier(value) {
 }
 
 function revealButton() {
-    return '<button class="btn btn-sm btn-ghost" type="button" id="reveal-toggle" onclick="toggleReveal()" title="Show or hide phone numbers and handles">' +
+    return '<button class="btn btn-sm btn-ghost reveal-toggle" type="button" id="reveal-toggle-thread" onclick="toggleReveal()" title="Show or hide phone numbers and handles">' +
         (PACKIE.inbox.reveal ? 'Hide identifiers' : 'Reveal identifiers') + '</button>';
 }
 
@@ -4915,8 +4915,9 @@ function toggleReveal() {
     PACKIE.inbox.reveal = !PACKIE.inbox.reveal;
     safeStore.sessionSet('packieai_reveal', PACKIE.inbox.reveal ? '1' : '0');
     renderConversations();
-    const btn = document.getElementById('reveal-toggle');
-    if (btn) btn.textContent = PACKIE.inbox.reveal ? 'Hide identifiers' : 'Reveal identifiers';
+    document.querySelectorAll('.reveal-toggle').forEach(function (btn) {
+        btn.textContent = PACKIE.inbox.reveal ? 'Hide identifiers' : 'Reveal identifiers';
+    });
     if (PACKIE.inbox.detail) { renderThread(); renderContext(); }
 }
 

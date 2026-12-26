@@ -191,6 +191,16 @@ def test_no_fabricated_demo_data_or_new_external_dependencies():
     assert "Not tracked" in script
 
 
+def test_dashboard_ids_are_unique_and_reveal_controls_use_distinct_ids():
+    ids = re.findall(r'\bid=["\']([^"\']+)["\']', HTML)
+    duplicates = sorted({item for item in ids if ids.count(item) > 1})
+    assert duplicates == [], f"duplicate HTML ids: {duplicates}"
+    assert not re.search(r'\bid=["\']reveal-toggle["\']', HTML)
+    assert 'id="reveal-toggle-inbox"' in HTML
+    assert 'id="reveal-toggle-thread"' in HTML
+    assert "querySelectorAll('.reveal-toggle')" in HTML
+
+
 def test_console_javascript_has_valid_syntax():
     node = shutil.which("node")
     if not node:
