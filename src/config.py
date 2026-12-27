@@ -204,12 +204,25 @@ settings = get_settings()
 
 def validate_startup():
     errors = []
-    if not settings.TWILIO_ACCOUNT_SID or not settings.TWILIO_AUTH_TOKEN:
-        # Phone calls need Twilio. Messaging (Photon/WhatsApp/iMessage) works without it.
-        logger.warning("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN not set — phone call features are disabled")
+    missing_twilio = [
+        name for name, value in (
+            ("TWILIO_ACCOUNT_SID", settings.TWILIO_ACCOUNT_SID),
+            ("TWILIO_AUTH_TOKEN", settings.TWILIO_AUTH_TOKEN),
+            ("TWILIO_PHONE_NUMBER", settings.TWILIO_PHONE_NUMBER),
+        )
+        if not (value or "").strip()
+    ]
+    if settings.ENV == "production":
+        if missing_twilio:
+            errors.append("Production requires complete Twilio telephony credentials (missing: " + ", ".join(missing_twilio) + ")")
+        if not (settings.PUBLIC_HOST or "").strip():
+            errors.append("PUBLIC_HOST must be set in production for Twilio callbacks and Media Streams URLs")
+    elif missing_twilio:
+        # Development can run without Twilio; telephony endpoints fail closed in production.
+        logger.warning("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_PHONE_NUMBER not complete — phone call features are disabled")
     if not settings.OPENAI_API_KEY:
         errors.append("OPENAI_API_KEY must be set in .env")
-    if not settings.PUBLIC_HOST and settings.RECORD_CALLS:
+    if not settings.PUBLIC_HOST and settings.RECORD_CALLS and settings.ENV != "production":
         errors.append("PUBLIC_HOST must be set when RECORD_CALLS=true")
     if not settings.API_KEY:
         errors.append("API_KEY must be set in production (long random value) to protect admin API routes")

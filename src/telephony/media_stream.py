@@ -13,7 +13,7 @@ from typing import Optional
 import audioop
 
 from ..config import settings
-from ..core.models import CallRecord
+from ..core.models import CallRecord, CallStatus
 from ..nlp import generate_reply_async, generate_reply_stream, transcribe_audio_async
 from ..core.tts_engine import synthesize_tts_async, synthesize_tts_to_mulaw
 from ..core import scam_database
@@ -108,10 +108,30 @@ def _cleanup_old_chunks():
 
 
 _sessions: dict[str, StreamSession] = {}
+# Security state: one active stream per call, and consumed stream/call IDs cannot be replayed.
+_active_call_streams: dict[str, str] = {}
+_consumed_stream_sids: set[str] = set()
+_consumed_call_sids: set[str] = set()
+_MAX_CONSUMED_IDS = 10000
 
 
 def get_session(stream_sid: str) -> Optional[StreamSession]:
     return _sessions.get(stream_sid)
+
+
+def reset_stream_security_state():
+    """Test helper: clear in-memory stream security registries."""
+    _sessions.clear()
+    _active_call_streams.clear()
+    _consumed_stream_sids.clear()
+    _consumed_call_sids.clear()
+
+
+def _remember_consumed(registry: set[str], value: str):
+    registry.add(value)
+    if len(registry) > _MAX_CONSUMED_IDS:
+        # Keep a bounded replay cache; live calls are still protected by DB metadata.
+        registry.pop(next(iter(registry)))
 
 
 def create_session(call_sid: str, stream_sid: str, from_number: str, to_number: str) -> StreamSession:
@@ -122,11 +142,67 @@ def create_session(call_sid: str, stream_sid: str, from_number: str, to_number: 
         to_number=to_number,
     )
     _sessions[stream_sid] = session
+    _active_call_streams[call_sid] = stream_sid
     return session
 
 
 def end_session(stream_sid: str):
-    _sessions.pop(stream_sid, None)
+    session = _sessions.pop(stream_sid, None)
+    if session is not None:
+        if _active_call_streams.get(session.call_sid) == stream_sid:
+            _active_call_streams.pop(session.call_sid, None)
+        _remember_consumed(_consumed_call_sids, session.call_sid)
+    _remember_consumed(_consumed_stream_sids, stream_sid)
+
+
+def claim_authorized_stream_session(
+    call_sid: str,
+    stream_sid: str,
+    from_number: str = "",
+    to_number: str = "",
+    expected_call_sid: Optional[str] = None,
+    allow_claimed_token: bool = False,
+) -> tuple[Optional[StreamSession], Optional[str]]:
+    """Bind a Twilio stream to an existing active CallRecord exactly once.
+
+    Returns (session, None) on success or (None, reason) when the stream must be rejected.
+    """
+    if not call_sid or not stream_sid:
+        return None, "missing_call_or_stream_sid"
+    if stream_sid in _sessions or stream_sid in _consumed_stream_sids:
+        return None, "duplicate_stream"
+    if call_sid in _active_call_streams or call_sid in _consumed_call_sids:
+        return None, "duplicate_call"
+    if expected_call_sid and call_sid != expected_call_sid:
+        return None, "call_mismatch"
+
+    from ..core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        record = db.query(CallRecord).filter_by(call_sid=call_sid).first()
+        if not record:
+            return None, "unknown_call"
+        if str(record.status) in (CallStatus.COMPLETED.value, CallStatus.FAILED.value):
+            return None, "call_not_active"
+        meta = dict(record.metadata_json or {})
+        if meta.get("stream_consumed"):
+            return None, "stream_already_consumed"
+        if meta.get("stream_token_claimed") and not allow_claimed_token:
+            return None, "stream_token_already_claimed"
+        meta["stream_consumed"] = True
+        meta["stream_sid"] = stream_sid
+        meta["stream_started_at"] = datetime.now(timezone.utc).isoformat()
+        record.metadata_json = meta
+        db.commit()
+        effective_from = from_number or record.from_number or ""
+        effective_to = to_number or record.to_number or ""
+    finally:
+        db.close()
+
+    _active_call_streams[call_sid] = stream_sid
+    session = create_session(call_sid, stream_sid, effective_from, effective_to)
+    return session, None
 
 
 async def queue_scammer_opener(session: StreamSession) -> None:

@@ -26,7 +26,18 @@ from ..config import settings
 
 logger = logging.getLogger("scambot.cf_access")
 
-PUBLIC_PREFIXES = ("/health", "/webhooks/", "/t/", "/telephony/", "/d/", "/api/public/")
+# Only exact public telephony webhook paths bypass Cloudflare Access. Do not add a broad
+# "/telephony/" prefix: unknown or future telephony paths must require dashboard auth.
+PUBLIC_PREFIXES = ("/webhooks/", "/t/", "/d/", "/api/public/")
+PUBLIC_EXACT_PATHS = frozenset({
+    "/health",
+    "/telephony/voice",
+    "/telephony/transfer",
+    "/telephony/recording-status",
+    "/telephony/call-status",
+    "/telephony/stream-status",
+    "/telephony/media-stream",
+})
 CSRF_COOKIE_NAME = "packieai_csrf"
 CSRF_HEADER_NAME = "X-PackieAI-CSRF"
 STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -38,7 +49,7 @@ def gate_enabled() -> bool:
 
 
 def _is_public_path(path: str) -> bool:
-    return any(path == p or path.startswith(p) for p in PUBLIC_PREFIXES)
+    return path in PUBLIC_EXACT_PATHS or any(path.startswith(p) for p in PUBLIC_PREFIXES)
 
 
 def _is_dashboard_path(path: str) -> bool:
