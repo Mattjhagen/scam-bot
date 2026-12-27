@@ -33,7 +33,7 @@ from ..core.security import log_event, mark_untrusted, scan_prompt_injection
 from . import intel
 from .fake_identity import format_identity_prompt, get_or_create_identity
 from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
-from .photon import PhotonClient, PhotonError
+from .photon import PhotonClient, PhotonError, channel_supports_attachments
 
 logger = logging.getLogger("scambot.honeypot")
 
@@ -267,6 +267,10 @@ def tracker_due(db: Session, conversation: Conversation, inbound_text: str) -> b
     if settings.MAX_TRACKERS_PER_CONVERSATION <= 0:
         return False
     if not attachments_authorized():
+        return False
+    # Provider capability gate: WhatsApp Business can receive media but cannot send attachments.
+    channel = getattr(conversation, "channel", None) or "imessage"
+    if not channel_supports_attachments(channel):
         return False
     links = db.query(TrackedLink).filter_by(conversation_id=conversation.id).all()
     if len(links) >= settings.MAX_TRACKERS_PER_CONVERSATION:

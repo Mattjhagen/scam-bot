@@ -260,6 +260,12 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
     if not event_id:
         return JSONResponse({"ok": False, "error": "missing event id"}, status_code=400)
 
+    # The destination selects an API version. Reject/ignore events from a different contract
+    # instead of guessing field meanings; store them so provider retries stop.
+    event_version = str(event.get("apiVersion") or "").strip()
+    supported_version = str(getattr(settings, "PHOTON_API_VERSION", "2026-07-01") or "2026-07-01")
+    version_supported = (not event_version) or event_version == supported_version
+
     duplicate = False
     retry_event_id = None
     db = SessionLocal()
@@ -269,14 +275,17 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
             duplicate = True
             # Provider redelivery of an accepted event whose processing failed or
             # was interrupted: schedule processing again (dedupe stays durable).
-            if not existing.processed and (existing.event_type or "").startswith("message."):
+            existing_version = str((existing.payload_json or {}).get("apiVersion") or "").strip()
+            if not existing.processed and (existing.event_type or "").startswith("message.") and (
+                not existing_version or existing_version == supported_version
+            ):
                 retry_event_id = existing.event_id
         else:
             stored = WebhookEvent(
                 event_id=event_id,
                 event_type=event_type,
                 payload_json=event,
-                processed=not event_type.startswith("message."),
+                processed=not (event_type.startswith("message.") and version_supported),
                 received_at=datetime.now(timezone.utc),
             )
             db.add(stored)
@@ -286,18 +295,25 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
                 db.rollback()
                 duplicate = True
                 existing = db.query(WebhookEvent).filter_by(event_id=event_id).first()
-                if existing and not existing.processed and (existing.event_type or "").startswith("message."):
+                existing_version = str((existing.payload_json or {}).get("apiVersion") or "").strip() if existing else ""
+                if existing and not existing.processed and (existing.event_type or "").startswith("message.") and (
+                    not existing_version or existing_version == supported_version
+                ):
                     retry_event_id = existing.event_id
     finally:
         db.close()
 
+    if not version_supported:
+        logger.warning("[WEBHOOK] Ignoring Photon event with unsupported apiVersion %s", event_version[:40])
+        log_event("unsupported_webhook_version", "warning", request, detail=f"Photon event apiVersion {event_version[:40]}")
+        return JSONResponse({"ok": True, "ignored": "unsupported_api_version"}, status_code=200)
     if retry_event_id:
         background_tasks.add_task(process_webhook_event_async, retry_event_id)
         return JSONResponse({"ok": True, "retry": True}, status_code=200)
     if duplicate:
         return JSONResponse({"ok": True, "duplicate": True})
 
-    if event_type.startswith("message."):
+    if event_type.startswith("message.") and version_supported:
         background_tasks.add_task(process_webhook_event_async, event_id)
 
     return JSONResponse({"ok": True, "event": event_type}, status_code=200)
