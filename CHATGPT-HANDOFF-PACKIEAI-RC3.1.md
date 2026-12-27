@@ -403,3 +403,178 @@ Test results:
 6. **Inbound SMS/MMS remains unimplemented:** do not enable live inbound SMS/MMS on `+16282982802`. A future phase needs a signed inbound Twilio messaging webhook, idempotent MessageSid handling, STOP/HELP opt-out compliance, MMS media authorization/size/type scanning and retention handling, and explicit separation from Photon's independent number and webhook.
 7. **Multi-worker and legacy-route note:** production is reported as single-worker. The per-process active stream map is supplemented by DB `stream_consumed` metadata and a bounded in-memory replay cache; if production moves to multiple workers, add an atomic DB/Redis claim for stream tokens and stream IDs. The legacy plain `/telephony/media-stream` route remains for compatibility and still requires a valid signature plus an active call and duplicate guards; after staging verification, consider removing it so production only accepts the tokenized stream path.
 8. **No live verification performed:** Twilio signatures, Cloudflare headers, WebSocket behavior, disclosure playback, recording callbacks, and Photon coexistence were verified with synthetic/mocked tests only. Production deployment and real Twilio/Cloudflare/Photon validation remain pending operator approval.
+
+## 19. Human-in-the-loop voice intelligence (RC3.1 supplemental)
+
+This supplement prioritizes human-operated voice calls over autonomous voice impersonation. PackieAI is implemented as a private real-time intelligence copilot for an authorized human operator. A complete production browser-audio + Photon SIP forwarding console exceeds this RC3.1 scope, so this phase delivers: (a) the researched architecture, (b) a working synthetic prototype with backend, scoped browser tokens, dashboard panel, persistent briefing/memory/evidence integration, audit logs and tests, and (c) a phased roadmap for live audio, real-time transcription and forwarding. No forwarding was enabled, no live calls or messages were placed, no production access or credentials were used, and no provider/Cloudflare policies were changed.
+
+### 19.1 Research findings: Photon-to-Twilio inbound call forwarding
+
+Research sources checked (2026-12-27):
+
+- Photon Twilio voice cookbook: https://photon.codes/docs/beta/cookbooks/voice/twilio
+- Photon voice overview: https://photon.codes/docs/beta/get-started/voice
+- Photon 2.0 voice announcement: https://photon.codes/blog/introducing-photon-2.0
+- Photon platform/voice CLI reference: https://photon.codes/docs/beta/cli/projects/platform
+- Twilio Access Tokens (VoiceGrant, TTL, best practices): https://www.twilio.com/docs/iam/access-tokens
+- Twilio Voice JavaScript SDK: https://www.twilio.com/docs/voice/sdks/javascript
+- Twilio `<Dial>` and `<Client>`: https://www.twilio.com/docs/voice/twiml/dial and https://www.twilio.com/docs/voice/twiml/client
+- Twilio Media Streams: https://www.twilio.com/docs/voice/media-streams
+- Twilio Voice SDK best practices: https://www.twilio.com/docs/voice/sdks/javascript/best-practices
+
+Findings:
+
+- Photon 2.0 is not messaging-only. Eligible numbers (an SMS number, WhatsApp number, or dedicated iMessage line; shared iMessage lines cannot take calls) can receive inbound calls through **Voice profiles**. Photon delivers inbound calls over **SIP** to a configured SIP destination; it does not terminate directly to a Twilio DID.
+- The official Photon-to-Twilio pattern is: caller → Photon number → Photon Voice profile inbound SIP destination `sips:<domain>.sip.twilio.com` (TLS, with SIP credentials) → Twilio SIP Domain call control (TwiML webhook/Function/Studio) → destination. The Photon cookbook explicitly supports replacing its sample TwiML Bin with your own webhook/call handling.
+- A Twilio SIP Domain call-control webhook can return `<Response><Dial><Client>operator_identity</Client></Dial></Response>` to ring an authorized browser operator through the Twilio Voice JavaScript SDK. Direct calls to the existing/new Twilio number `+16282982802` can use the same handler without Photon.
+- Browser answering uses a server-minted Twilio **AccessToken** with a **VoiceGrant** (`identity`, `incoming_allow: true`, `outgoing_application_sid` for the TwiML App). Twilio recommends the shortest feasible TTL and one identity per operator/session; the account auth token must stay server-side. Programmable Voice Access Tokens cap concurrent sessions per identity (10; an 11th registration evicts the oldest).
+- Twilio Media Streams can provide raw audio to the server for custom real-time transcription, but browser Voice SDK audio + server-side streaming transcription/consent capture is a staging integration, not part of this synthetic prototype.
+- Photon voice is plan-gated (Business/Enterprise per current Photon pricing/docs) and requires project Voice-profile permissions. This phase did not inspect or change any Photon/Twilio account settings.
+
+### 19.2 Target architecture (live path, phased)
+
+```
+Caller
+  │ PSTN / iMessage call
+  ▼
+Photon number (existing independent line) ── Voice profile ──► Twilio SIP Domain (TLS + SIP creds)
+  │                                                                    │
+  │ (alternative: direct Twilio DID +16282982802)                     │ POST /telephony/operator-voice (signed)
+  └──────────────────────────────────────────────────────────────► Twilio Voice webhook
+                                                                       │
+                              ┌────────────────────────────────────────┴─────────────────────────────┐
+                              ▼                                                                      ▼
+                 Create ringing console call + briefing                         TwiML notice + <Dial><Client>op_identity</Client>
+                 resolve project contact/history/risk/cases/evidence                         │
+                              │                                                    Browser Twilio Voice SDK (short-lived VoiceGrant token)
+                              ▼                                                                      │
+                 Operator dashboard WebSocket/REST ◄── actions, transcript, analysis ◄── Operator speaks/listens
+                              │
+                              ▼
+                 Post-call summary + transcript evidence + persistent contact memory update
+```
+
+Security boundaries:
+
+- Operator authentication: existing API key or verified Cloudflare Access session protects token minting and all operator routes. Browser console events/actions use a separate short-lived HS256 token scoped to `voice_console:read` and/or `voice_console:control`, bound to one operator identity and one project ID. Token TTL defaults to 300 seconds (clamped 30–900). Tokens are kept in memory in the browser, not in localStorage.
+- Twilio credentials stay server-side. The live Twilio Voice SDK AccessToken is minted only on the server and only when `VOICE_CONSOLE_LIVE_ANSWER_ENABLED=true` with `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` and `TWILIO_TWIML_APP_SID`. The account auth token is never returned to the browser; the API key secret is never returned.
+- Live audio and forwarding are two separate explicit switches: `VOICE_CONSOLE_LIVE_ANSWER_ENABLED=false` and `VOICE_FORWARDING_ENABLED=false` by default. Forwarding additionally requires live audio to be configured. `/telephony/operator-voice` uses the same Twilio signature validation and production fail-closed checks as all other telephony webhooks; while disabled it never returns a `<Client>` dial.
+- All console state is project-scoped. Contact resolution matches normalized phone only inside the same recorded project; other-project contacts/memory are never attached. Console tokens cannot read or control calls in another project; assigned calls reject other operators.
+- All operator token issuance, briefing views, call actions, consent updates, transcript segments, private analyses, incoming calls and finalization write audit events without transcript bodies or secrets.
+
+### 19.3 Implemented synthetic prototype (RC3.1)
+
+New files and changes:
+
+- `src/telephony/voice_console.py` (new): token mint/decode, Twilio VoiceGrant minting, project-scoped contact resolution, pre-call briefing builder, call lifecycle/create/list/serialize, actions, consent, transcript, private analysis, post-call summary, persistent memory + transcript evidence update.
+- `src/api/voice_console_routes.py` (new): authenticated REST + WebSocket routes and signed `/telephony/operator-voice` webhook (disabled by default).
+- `src/static/index.html`: added an **Operator Voice Console** panel inside the existing Live Operations page (no new tab/nav item, no external scripts, preserves dashboard auth/UI tests). It lists incoming call notifications, shows briefing/risk/cases/evidence/inconsistencies, supports synthetic call simulation, answer/decline/mute/unmute/end, consent, transcript lines and private AI analysis, and uses a short-lived scoped token in memory plus optional WebSocket notifications.
+- `src/config.py`, `.env.example`: new `VOICE_CONSOLE_*`, `VOICE_FORWARDING_ENABLED`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_TWIML_APP_SID` settings. Production startup warns when live voice/forwarding flags are enabled without Twilio browser voice credentials.
+- `src/core/cf_access.py`: added exact public path `/telephony/operator-voice` (still Twilio-signature validated; not a broad exemption).
+- `src/main.py`: mounted the new router.
+- `src/tests/test_rc3_1_voice_console.py` (new): 10 synthetic tests covering tokens, live gating, briefing, project isolation, call controls, consent/transcript/analysis, memory/evidence, authorization, WebSocket notifications, webhook security and disabled fail-closed behavior.
+
+No database migration was added. Console call state lives in existing `CallRecord.metadata_json["operator_console"]`; post-call transcript evidence uses existing `EvidenceItem`/vault; memory uses existing `MemoryFact` + `ContactMemory` + `memory.rebuild_summary`; audit uses existing `SecurityEvent` via `log_event`.
+
+Implemented API surface (all require operator auth, except WebSocket which requires the scoped token):
+
+| Method | Path | Scope / auth | Purpose |
+|---|---|---|---|
+| POST | `/api/voice-console/token` | API key / verified CF session | Mint short-lived console token; optionally mint Twilio VoiceGrant token only when live mode is configured and enabled |
+| GET | `/api/voice-console/config` | read | Console/live/forwarding status and project binding |
+| GET | `/api/voice-console/calls` | read | Incoming notifications + active/recent console calls for the token/operator project |
+| POST | `/api/voice-console/synthetic/incoming` | control | Create synthetic ringing call, resolve caller, build briefing, broadcast notification (disabled in production unless explicitly opted in) |
+| GET | `/api/voice-console/calls/{call_sid}` | read | Full pre-call briefing, history, memory, risk, cases, evidence, inconsistencies, transcript, analysis, audit view event |
+| POST | `/api/voice-console/calls/{call_sid}/actions` | control | `answer`, `decline`, `mute`, `unmute`, `end` (end generates summary and updates memory/evidence) |
+| POST | `/api/voice-console/calls/{call_sid}/consent` | control | Record AI notice / recording / transcription consent fields and basis |
+| POST | `/api/voice-console/calls/{call_sid}/transcript` | control | Append transcript segment only while answered and only when transcription consent + basis are recorded |
+| POST | `/api/voice-console/calls/{call_sid}/analysis` | control | Generate private operator-only risk cues, inconsistencies and suggested questions; saved with disclaimer |
+| WS | `/api/voice-console/ws?token=...` | read token | Push connected state, incoming call notifications, call updates, transcript/analysis updates; rejects invalid/expired/missing tokens before accept (1008) |
+| POST | `/telephony/operator-voice` | Twilio signature | Live Twilio/Photon-forwarded inbound call entry point; returns disabled response unless both live flags/config are explicitly enabled, then notice + `<Dial><Client>` |
+
+Synthetic prototype behavior:
+
+- **Incoming call notification:** synthetic incoming call creates a ringing `CallRecord` with `provider=synthetic`, `synthetic=true`, a briefing and timeline; WebSocket clients in the same project receive `incoming_call`; dashboard polling shows it in the Operator Voice Console panel.
+- **Caller resolution:** matches existing normalized phone contacts in the same project regardless of text platform (cross-channel), else creates a project-isolated voice contact/case. It never attaches another project's contact or memory.
+- **Pre-call briefing:** concise deterministic summary plus structured recent text history (up to 10 messages), persistent memory (long-term summary, established facts, unresolved topics, recent facts), risk classification (heuristic confidence; calibrated probability explicitly `null`), associated cases, evidence items, and known inconsistencies (classification contradictory evidence, operator metadata flags, unverified claims, `needs_more_evidence` review note). Marked private to operator with a verify-before-use disclaimer.
+- **Call controls:** answer assigns operator and sets answered; decline ends before answer; mute/unmute toggles state; end generates deterministic post-call summary and finalizes. State transitions reject invalid actions (409) and other operators assigned to the call (403).
+- **Consent + transcript:** transcript append is rejected until transcription consent and a non-pending basis are recorded; synthetic API accepts operator-recorded consent fields. Real caller consent capture is a phased live-call requirement, not fabricated.
+- **Private AI analysis:** deterministic heuristic risk cues from caller text, suggested questions and known inconsistencies, clearly labelled private to the operator and not to be read to the caller. No external AI provider call was made.
+- **Post-call persistence:** summary saved to call metadata; caller statements/shared indicators/summary added to `MemoryFact`; `ContactMemory.long_term_summary` updated; transcript evidence added to `EvidenceItem` linked to the contact case with chain-of-custody/audit; all updates are project-scoped and idempotent (existing transcript evidence is reused if finalize repeats).
+- **Browser token:** tested HS256 claims (`sub`, `scope`, `project_id`, short `exp`, `jti`, audience/issuer); expired/tampered/wrong-scope/wrong-project tokens rejected. Twilio secrets are excluded from responses.
+
+### 19.4 Requirement mapping
+
+| Requirement | RC3.1 status |
+|---|---|
+| Research Photon-to-Twilio inbound call forwarding | Done; official Photon SIP/Twilio cookbook and Twilio browser-routing findings in 19.1 |
+| Browser-based call answering through dashboard | Synthetic prototype in dashboard panel for controls/state; live Twilio Voice SDK audio is architecture + server token minting, gated off (Phase 1) |
+| Display incoming call notifications | Done: WebSocket `incoming_call` + polling API + dashboard panel; tested |
+| Resolve incoming callers against project-scoped contacts | Done: cross-channel normalized phone resolution inside project only; tested isolation |
+| Retrieve relevant text history and persistent memory | Done: recent history + long-term summary + facts + memory segments; tested |
+| Concise pre-call intelligence briefing | Done: deterministic concise summary + structured briefing; tested |
+| Cases, evidence, risk classifications, known inconsistencies | Done in briefing/API/UI; tested |
+| Real-time transcription with legal permission/consent | Synthetic transcript API + consent enforcement done; live audio streaming/STT is Phase 3; legal consent capture is a blocker |
+| Private AI-assisted analysis during calls | Done: deterministic private cues/questions/inconsistencies; LLM provider-backed analysis is future phase; tested |
+| Post-call summaries and shared persistent memory updates | Done: summary + `MemoryFact` + `ContactMemory` + transcript evidence; tested |
+| Answering, declining, muting, ending calls | Done: state machine/API/UI controls; tested |
+| Operator authorization and audit logging | Done: API key/CF auth, scoped short-lived tokens, project scope, assigned operator check, SecurityEvent audit; tested |
+| Twilio credentials server-side; short-lived scoped browser tokens | Done: server-side token mint; no auth token/secret in responses; short TTL; tested |
+| Preserve webhook security, WS auth, project isolation, Photon regression | Done: previous 25 Twilio security tests + auth/settings/API/Photon/dashboard suites pass |
+
+### 19.5 Phased roadmap for live browser voice console
+
+**Phase 0 — Research + synthetic prototype (complete in this commit)**
+- Architecture, scoped tokens, project-isolated contacts/briefing/memory/evidence, call state machine, consent-gated transcript API, private analysis, dashboard panel, audit logs and synthetic tests.
+- Live flags remain OFF. No provider accounts or forwarding changed.
+
+**Phase 1 — Live Twilio browser audio (staging only, explicit approval)**
+- Create/verify a Twilio TwiML App and API Key/Secret; configure `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_TWIML_APP_SID` on staging (never in repo; account auth token stays server-only).
+- Add a server-served (not CDN) Twilio Voice JS SDK bundle or approved build step; wire `Device` incoming/answer/disconnect/mute events to the existing console APIs and status callbacks.
+- Add Twilio call status callbacks to synchronize ringing/answered/completed state and operator assignment; verify with isolated staging calls to the new Twilio number `+16282982802` only.
+- Keep `VOICE_FORWARDING_ENABLED=false`; enable `VOICE_CONSOLE_LIVE_ANSWER_ENABLED=true` only after staged call tests and legal/consent review. Test token TTL, identity isolation, one answer per call, and audit records.
+- Decide/implement audio-only browser constraints, microphone permission UX, ring timeout/fallback, and operator availability.
+
+**Phase 2 — Photon SIP forwarding (staging only, explicit approval)**
+- Confirm Photon plan/voice eligibility for the Photon number (dedicated line/SMS/WhatsApp; shared iMessage not eligible). Do not reuse the Twilio number for Photon identity.
+- In an approved staging/maintenance window, create a Twilio SIP Domain with TLS + SIP credentials and assign its voice webhook to `https://{PUBLIC_HOST}/telephony/operator-voice`; configure the Photon Voice profile inbound destination to the Twilio SIP URI (`sips:` with credentials), then test with isolated caller/call endpoints.
+- Verify forwarding caller ID, AI/recording/transcription notices, consent, Twilio signature validation, duplicate/replay protection, and that existing Photon messaging/webhook behavior remains unchanged.
+- Only then set `VOICE_FORWARDING_ENABLED=true`; rollback plan restores the previous Photon profile and removes the SIP route.
+
+**Phase 3 — Real-time transcription and richer private AI copilot**
+- Add an explicit caller-consent step before audio capture/transcription (notice + affirmative DTMF/verbal capture; jurisdiction-specific legal review). Ensure no audio/transcript is stored without recorded consent.
+- Integrate Twilio Media Streams or Twilio real-time transcription with consent gating, retention limits and redaction; stream partial transcript lines to the operator WebSocket.
+- Add provider-backed private AI analysis with strict operator-only prompts, no raw untrusted text as instructions, prompt-injection protections, confidence/uncertainty labels and audit of provider use. Keep deterministic fallback for offline/dev.
+- Add audio/recording evidence handling with the existing vault hash/chain-of-custody rules; do not expose transcripts or notes to callers.
+
+**Phase 4 — Production hardening and operations**
+- Move WebSocket connection registry/broadcast and token revocation/rate limits to a shared store (Redis/DB) for multi-worker deployments; keep existing in-memory fallback for single-worker.
+- Harden browser console serving (CSP, no third-party CDN, SRI if bundled, HTTPS-only, microphone permissions), accessibility/mobile checks and visual/browser QA.
+- Add alerting/retention for voice-console audit events, operator shift/assignment model, and incident review; update Cloudflare Access policy/WS route handling without weakening the existing auth gate.
+- Keep human operator in control: never enable autonomous voice impersonation or unapproved outbound calls; all live flags default false and require explicit staging sign-off.
+
+### 19.6 Remaining blockers and safety notes
+
+1. **Live browser audio is not implemented/enabled in this commit.** The synthetic prototype exercises dashboard controls/state, briefing, transcript and analysis APIs with mocked/synthetic data. Real Twilio Voice JS SDK media, microphone permissions, Twilio call status callbacks and live agent state are Phase 1; no live audio was tested.
+2. **Photon forwarding is not configured/enabled.** Required work remains: Photon plan/eligibility check, Twilio SIP Domain + TLS credentials, Photon Voice profile inbound destination, and isolated staging call tests. No Photon/Twilio/Cloudflare settings were changed. The existing Photon messaging integration and Twilio webhook security were preserved and tested.
+3. **Real caller consent/legal review is still required.** The synthetic consent endpoint records operator-supplied consent fields and the TwiML notice says transcription requires consent, but real calls need legally reviewed AI disclosure, recording/transcription notice and affirmative consent capture before audio/transcript handling. Do not record or transcribe without it.
+4. **Secrets/configuration:** production must set Twilio server-side credentials and, only for Phase 1 live audio, Twilio API Key/Secret + TwiML App SID on the protected server (R510). Do not put `TWILIO_AUTH_TOKEN` or API key secrets in browser code or the repo. The dashboard token stays in memory and has a 300s default TTL; production still needs API key/Cloudflare Access sign-in.
+5. **UI visual check not performed.** Dashboard HTML/JS tests and Node syntax check pass; the new Operator Voice Console panel was not inspected in a live browser in this environment. Real browser audio and mobile layout need manual staging QA in Phase 1.
+6. **Single-process WebSocket registry:** `_WS_CONNECTIONS` is in-memory per process; production is reported single-worker. Multi-worker requires shared pub/sub/state (Phase 4).
+7. **Post-call summary and private analysis are deterministic synthetic implementations.** Provider-backed summarization/AI analysis with prompt-injection protections and provenance is Phase 3; current outputs are explicitly marked private/operator and heuristic.
+8. **No production/live verification:** no production database, R510, Twilio/Photon account, Cloudflare policy or live call/message was accessed or changed. All tests used synthetic credentials/data and mocked/local requests. Inbound Twilio SMS/MMS remains unimplemented from section 18.
+
+### 19.7 Tests and commit
+
+- New test file: `src/tests/test_rc3_1_voice_console.py` (10 tests) covers:
+  - short-lived scoped token mint, claim/TTL/project binding, no Twilio auth token/secret in responses;
+  - expired/tampered/read-only/wrong-project token rejection;
+  - live VoiceGrant token gated off by default, correctly minted with synthetic config when explicitly enabled, and failing closed when config is incomplete;
+  - project-scoped caller resolution, cross-channel text history, persistent memory, risk classification, cases, evidence and known inconsistencies in the briefing, with project B isolation;
+  - answer/mute/unmute/end/decline state transitions, assigned-operator authorization, consent-gated transcript, private analysis, post-call summary, memory facts/`ContactMemory` update and transcript evidence;
+  - WebSocket token rejection before accept, connected/ping/pong and live incoming-call notification;
+  - `/telephony/operator-voice` Twilio signature rejection, default-off disabled response and gated `<Dial><Client>` only with explicit live config; console-disabled fail-closed behavior.
+- Focused regression run (new console + previous Twilio security + auth + settings + API + dashboard + conversation + Photon memory): **102 passed**.
+- Full suite (`src/tests`): **284 passed, 2 skipped**, exit 0 (previous supplement was 274 passed, 2 skipped; 10 new console tests; 2 pre-existing skips).
+- Commit for this supplement: `599293af918f2e415f96b86ba109e78a5a3fc291` (`Add human-in-the-loop voice console synthetic prototype`).
+- This handoff update is committed immediately after on the same branch. Verify final HEAD with `git log -1 --format=%H`. No push, merge, deployment, forwarding enablement or live call was performed.
