@@ -578,3 +578,171 @@ Synthetic prototype behavior:
 - Full suite (`src/tests`): **284 passed, 2 skipped**, exit 0 (previous supplement was 274 passed, 2 skipped; 10 new console tests; 2 pre-existing skips).
 - Commit for this supplement: `599293af918f2e415f96b86ba109e78a5a3fc291` (`Add human-in-the-loop voice console synthetic prototype`).
 - This handoff update is committed immediately after on the same branch. Verify final HEAD with `git log -1 --format=%H`. No push, merge, deployment, forwarding enablement or live call was performed.
+
+## 20. Multichannel expansion and WhatsApp feasibility (architecture task)
+
+Status: **design only**. No runtime code, accounts, phone numbers, webhooks, Cloudflare rules or production credentials were created or changed. RC3.1 runtime remains on the voice-console baseline (`5da01fa`). Full design, comparisons, interface definitions, schema proposal, testing plan, risks and sources are in `docs/CHANNEL-ARCHITECTURE-WHATSAPP.md`.
+
+### 20.1 Recommendation
+
+- Use an **inbound-first, official-provider** design. Prioritize unsolicited incoming message analysis, evidence preservation and authorized human operator replies. Do not initiate unsolicited outreach. Do not automate personal WhatsApp accounts or bypass platform controls.
+- **Separate WhatsApp assist mode from the legacy honeypot mode.** Existing persona replies, fake identities, proactive bait and tracked-link tricks must not be enabled on WhatsApp. They conflict with provider terms and are unnecessary for inbound analysis. Default new WhatsApp threads to `assist` (analysis + operator drafts only); an authorized operator must explicitly take over and send.
+- Build the provider-neutral adapter layer first, then add providers. Keep the existing `/webhooks/photon` flow and RC3.1 dashboard working behind current behavior and disabled-by-default new flags.
+- **Preferred production WhatsApp adapter: Meta WhatsApp Business Cloud API (direct), subject to legal/provider sign-off.** It supports open inbound messages, media download, delivery/read receipts, typing indicators and direct Meta billing. It requires the most onboarding work.
+- **Managed fallback: Twilio WhatsApp.** Choose it if PackieAI wants one vendor/existing Twilio support or Twilio confirms the use case. It adds USD 0.005 per message inbound or outbound on top of Meta fees, and its acceptable-use rules explicitly restrict simulated scams/phishing while not clearly listing anti-scam analysis as an approved use case.
+- **Photon WhatsApp Business is a narrow text-only pilot option, not the target production adapter.** It is an official Meta Business Technology Provider route and adds no Photon charge for WhatsApp Business messages (Meta bills PackieAI directly), but it can only send text replies, has no templates and no typing indicator, and replies must stay inside the 24-hour customer service window. Do not use Photon's personal-WhatsApp shared lines for open stranger traffic; those are opt-in/linked lines for known assigned contacts.
+- **Block all proactive business-initiated WhatsApp messaging in v1.** No template campaigns or "start conversation" UI. A user message opens the 24-hour customer service window; it is not opt-in for later proactive messages.
+
+### 20.2 WhatsApp feasibility comparison (verified 2026-12-27)
+
+| Topic | Photon WhatsApp | Meta Cloud API (direct) | Twilio WhatsApp |
+|---|---|---|---|
+| Registration | Connect Photon SMS number + Meta signup, OTP, display-name review, 2FA PIN; number tied to Photon | Meta Business portfolio/app, WABA/Messaging account, add/verify number, register through API, display name; business verification for scaling | Console WhatsApp Self Sign-up (Continue with Facebook, link WABA, Meta business verification), OTP, display name; extra senders via API; sandbox for joined users only |
+| Unsolicited inbound | WhatsApp Business: yes, users can message a connected number. Personal: assigned/opted-in only | Yes in production; any user can message the business number | Yes for a production sender; sandbox only joined users (strict trial limits) |
+| Replies / window | Text only, inside the 24-hour window; cannot start a conversation or send templates | Free-form inside 24h window; outside only approved templates | Free-form inside 24h window; outside only approved Content Templates |
+| Media | WA Business: receives media/voice, **cannot send attachments/voice** | Images/video/audio/documents/stickers, within type/size limits | Media supported; documents lack filename/caption |
+| Receipts | `message.delivered` / `message.failed`; personal has read receipts | sent/delivered/read/failed status webhooks | StatusCallback: queued/failed/sent/delivered/read |
+| Typing | WA Business: no; personal: yes | Yes | Yes, Public Beta |
+| Identity | `sentBy.id` is stable; `handle` can be opaque LID | BSUID (`user_id`, `from_user_id`, `username`); phone/`wa_id` can be omitted for username users | WhatsApp number/profile fields; BSUID pass-through not confirmed in sources checked |
+| Webhook auth | Standard Webhooks: HMAC-SHA256 over `id.timestamp.rawBody`; 5-minute replay window; dedupe `webhook-id` | GET verify challenge; POST `X-Hub-Signature-256` HMAC-SHA256 over raw payload with app secret | `X-Twilio-Signature` with Account Auth Token (legacy HMAC-SHA1) or recommended dedicated shared key HMAC-SHA256/SHA1 over URL + form params |
+| Cost | WA Business adds no Photon usage charge; Meta bills direct in Billing Hub. Photon personal/plan pricing separate | Per delivered outbound message by category/market; inbound user messages free. Since July 1, 2025 per-message. From Oct 1, 2026 service messages charged after 1,000 free/month per business phone number; verify current rate card | USD 0.005 per message inbound or outbound plus Meta fees passed through; prices shown as of Sept 2026 |
+| Limits | WA Business subject to Meta limits; Photon plan limits lines | Portfolio-level: new 250 unique users/24h outside window -> 2,000 via scaling path -> 10,000/100,000/unlimited automatically; throughput starts at 80 msg/s per number | Meta portfolio limits; display-name rejection can cap at 250 business-initiated messages/24h |
+| Fit | Low-cost text pilot only; not full media delivery/typing/templates | Best target adapter; full inbound/media/receipt/typing support, direct billing, BSUID-aware design | Good managed alternative with existing Twilio security helpers; higher cost and AUP risk |
+
+Cost examples are illustrative, not quotes. Confirm per-market Meta rates and free allowances before budgeting.
+
+### 20.3 Terms, acceptable use and feasibility
+
+- **Meta/WhatsApp:** contact people only with their phone/username and opt-in for later messages. A user who messages first does not opt them in for future proactive messages. Deceptive, misleading, spam or surprising messages are prohibited. Policy categories include `SCAM` and `MISLEADING`, with escalating blocks/offboarding. WhatsApp Business Terms §4.1 restricts using WhatsApp Business Platform Data to track, build or augment profiles on individual users beyond message threads and restricts redistribution; this limits cross-case profiling and tracked-link baiting. Confirm PackieAI's evidence/case use with counsel and Meta before production.
+- **Twilio:** Messaging Policy (April 13, 2026) covers WhatsApp and prohibits messages used for security testing, including simulated phishing and social-engineering-like activities, plus unsolicited bulk messaging. Twilio's WhatsApp allowed-use list does not clearly include anti-scam investigation/scam-baiting. Obtain written use-case confirmation before enabling Twilio WhatsApp.
+- **Photon:** Terms prohibit spam, unsolicited messaging, illegal/fraudulent/deceptive content, impersonation, fake/deceptive digital interactions and evading safeguards. OTP filtering/third-party verification restrictions apply to personal WhatsApp lines.
+- **Bottom line:** no provider names "honeypot" or "scam-baiting" verbatim in the sources checked, but all three treat unsolicited proactive outreach as prohibited, and Twilio's simulated-scam clause is the clearest blocker for proactive baiting. A defensible PackieAI WhatsApp design is **inbound analysis plus factual, clearly disclosed human operator replies inside the 24-hour window**, with no persona impersonation, no proactive outreach, no personal-account automation and legal/provider sign-off as a release gate.
+- **Security/privacy:** verify raw-body signatures before parsing; fail closed without secrets in production; cap payload size/depth; dedupe retries; restrict raw payload/media access; scan media; never inline-render active content; log audit metadata without bodies/secrets; define retention, deletion and legal-hold rules.
+
+### 20.4 Unified channel architecture
+
+```text
+Provider webhook -> provider-specific thin route (raw body, fast ACK)
+  -> adapter.verify_webhook()
+  -> resolve ChannelAccount (one provider sender -> one project)
+  -> adapter.parse_webhook() -> normalized inbound messages/status events
+  -> durable ChannelWebhookEvent (dedupe provider + account + event_id)
+  -> background worker -> media fetch/quarantine/evidence
+  -> ChannelIdentity -> project-scoped Contact + Conversation/ConversationMessage store
+  -> classification, persistent memory, case association, evidence vault, audit
+  -> operator notification -> takeover -> OutboundPolicyGuard -> adapter.send_* -> receipts
+```
+
+Provider adapter interface (design in doc section 5.2): `verify_webhook`, `parse_webhook`, `download_media`, `send_text`, `send_media`, `send_typing`, optional blocked `send_template`, plus a `capabilities` declaration. Shared code never puts provider-specific logic in routes or dashboard code.
+
+Required shared contracts:
+
+- **Inbound messages:** normalize text, media, location, interactive/unsupported events with provider message ID, provider timestamp and raw payload reference; unknown event types are recorded and ignored, not retried forever.
+- **Outgoing messages:** all sends go through one guard: active account/project, operator takeover, no opt-out/block, free-form only inside the 24-hour window, template block in v1, rate limits and idempotency. AI drafts never auto-send.
+- **Media:** authenticated download, size/type limits, magic-byte validation, malware scan, quarantine, SHA-256 content-address in the evidence vault, safe non-inline download, retention/deletion. Never fetch attacker links outside an isolated sandbox.
+- **Delivery receipts and typing:** normalized state history with out-of-order protection; typing is capability-gated and non-fatal when unsupported.
+- **Provider contact identifiers:** new `ChannelIdentity` aliases keyed by project + provider + account + external user ID. Meta: key on BSUID and keep phone optional; Photon: use `sentBy.id`, not `handle` alone; Twilio: use WhatsApp number/profile and store future BSUID when exposed. Link contacts only inside one project; never auto-merge across projects.
+- **Webhook authentication:** Meta `X-Hub-Signature-256` + verify challenge; Twilio existing signature utility + form params; Photon Standard Webhooks. Reject unsigned production requests and enforce replay windows.
+- **Dedupe:** new account-aware unique keys for webhook events and messages; existing `ProcessedMessage(channel, project_id, external_id)` and `WebhookEvent.event_id` are not sufficient for multiple accounts/providers. Lock conversations across workers, not only in-process.
+- **Human operator takeover:** explicit control state (`assist` default for WhatsApp, `operator`, `paused`; legacy `honeypot`/`trusted` unchanged for existing channels). Takeover atomically assigns operator, cancels queued AI replies, increments a control version and audits. Only the assigned operator or supervisor can release. Reuse short-lived project-bound scoped tokens (`inbox:read`, `inbox:control`, `inbox:send`).
+- **Shared infrastructure:** reuse project-scoped `Contact`, `ContactMemory`, `MemoryFact`, `Conversation`/`ConversationMessage`, classification snapshots, `Case`/`CaseNote`, `EvidenceItem`, `SecurityEvent` and existing retention policy. Add provider/account fields and additive tables (`ChannelAccount`, `ChannelIdentity`, `ChannelWebhookEvent`, `ChannelOutbound`, `ChannelDelivery`) and an explicit additive migration/backfill script; `create_all` alone is not enough for new columns on existing databases. No runtime schema changes made in this task.
+- **Rate limits/policy guard:** per account, conversation, operator and project token buckets; enforce provider throughput and back off on 429/5xx; no blind retry of ambiguous sends. Messaging limits constrain business-initiated outreach; v1 blocks that anyway.
+- **Retention/deletion:** keep message/fact policy; add media and raw webhook retention, legal hold, contact/project deletion across messages, facts, aliases, cached media and raw events, with audit records.
+
+### 20.5 Unified inbox dashboard design
+
+Extend the existing three-panel inbox (`src/static/index.html`) without adding a nav tab or breaking the exact tab tests:
+
+- **Channel/provider indicators:** show both channel and provider/account (for example `WhatsApp · Cloud API`, `WhatsApp · Twilio`, `iMessage · Photon`), with sender business number/label; never collapse all WhatsApp into one badge. Capability/health badges come from `/api/channels`.
+- **Filtering:** search; provider/channel, project, classification/risk, assignment, unread, active/closed, case-linked, media-only, CSW open/closed and quick views (`Needs attention`, `My conversations`, `Unassigned`, `All`).
+- **Thread:** contact / PackieAI assist / operator / system sender labels, provider timestamps, delivery-state ticks/errors, reply references, safe attachment cards with evidence download, private analysis kept out of outgoing bubbles, AI drafts clearly marked.
+- **Contact/case context:** project-scoped contact profile, persistent memory, inconsistencies, classification history, associated case and evidence, same-project cross-channel links, provider aliases masked by default, opt-out/block status.
+- **Operator controls:** Take over/Release, Assign to me, Close/Reopen, classification review, link/create case and evidence, note, export bundle. Composer is disabled in `assist` with "Take over to reply"; in `operator` state supports text/media with confirmation and idempotency. Show CSW countdown and block when closed. No new-conversation/proactive-outreach or template UI in v1. Add visible note: "PackieAI never starts unsolicited WhatsApp chats."
+- **Proposed API:** `GET /api/channels`, cursor-paginated `GET /api/inbox/conversations`, detail `GET /api/inbox/conversations/{id}`, `POST .../takeover`, `.../release`, `.../messages` (idempotency key), `.../typing`, `.../read`, live updates via `/api/inbox/ws` with polling fallback, and safe `/api/media/{evidence_uid}`. Keep existing `/api/conversations` endpoints backward compatible during migration.
+
+### 20.6 Migration and compatibility
+
+- Keep `/webhooks/photon`, its signature verification and current `agent.py` flow active behind current settings. New adapters go under `src/channels/` with feature flags off by default (`CHANNEL_ADAPTERS_ENABLED=false`, `WHATSAPP_PROVIDER=disabled`); no provider tokens in repo or browser.
+- Do not convert existing Photon conversations to Meta/Twilio threads. New provider accounts start new provider-scoped conversations/identities; optional cross-channel link suggestions stay within one project.
+- Extract shared memory/case/evidence/classification calls instead of duplicating them; existing Photon regression tests must keep passing.
+- Current gaps found during review: single hardcoded Photon webhook flow, no provider-account table, dedupe key lacks account ID, channel says only `whatsapp`, dashboard is read-only and says delivery status is not tracked, no CSW/template/rate-limit guard, media mostly provider-referenced, and no first-class media/raw-payload retention policy.
+
+### 20.7 Proposed release milestones
+
+| Milestone | Scope | Exit criteria |
+|---|---|---|
+| **M0 - Approval and provider choice** (about 1 week, no production code) | Legal/product review of inbound-assist scope, AI disclosure, retention, evidence use and provider terms; confirm provider (default Meta Cloud API), test number, business portfolio/billing owner; get provider use-case confirmation where possible | Signed-off scope/retention/opt-out policy, named release owner, provider decision; no accounts/runtime changes without approval |
+| **M1 - Adapter foundation + Meta test-number inbound** (2-3 sprints) | Adapter protocol/registry, normalized events, ingress service, additive schema/migration, Meta webhook verify/signature/parse/media/identity/dedupe/audit; flags off by default; Photon unchanged | Synthetic contract tests + existing full suite pass; Meta test-number inbound message is classified, stored, linked to project-scoped contact/case and preserved as evidence; replay/duplicate tests pass; no outbound |
+| **M2 - Inbound assist + unified inbox MVP** (2 sprints) | Channel/provider badges/filters, thread/context, attachments, takeover/release, CSW state, private analysis/drafts; operator text send inside window with confirmation/idempotency/policy guard/delivery status; Meta business verification + production sender for one pilot project; no templates/outreach | Controlled real inbound -> analysis -> evidence -> takeover -> one operator reply in window; closed-window send blocked; cross-project isolation/audit proven; legal sign-off recorded |
+| **M3 - Media, receipts, typing, retention** (1-2 sprints) | Operator media send within limits, richer receipt/failure UI, capability-gated typing, out-of-order receipts, malware quarantine workflow, retention settings/deletion/legal hold, export audit, inbox WebSocket + polling fallback, metrics | Media limit/quarantine tests, retention dry-run/run/deletion tests, dashboard browser/mobile/keyboard QA pass |
+| **M4 - Optional second adapter / multi-account** (1-2 sprints) | Twilio WhatsApp adapter if selected (reuse Twilio signature utility, StatusCallback receipts, media, typing beta); Photon WA Business adapter only for a text-only pilot; multiple accounts per project; unified adapter contract suite | At least two adapters pass the same shared contract suite; one project runs iMessage/Photon + WhatsApp in one inbox with no cross-project leaks; existing Photon tests pass |
+| **M5 - Hardening and phased rollout** (ongoing) | Shared Redis state for limits/locks/notifications, key rotation, alerting/runbooks, load/abuse/replay tests, access review, backup/restore, operator training; one account/project at a time with account kill switch | Rollout/rollback drill passes; kill switch disables account without deleting evidence; templates remain off, human takeover default, no unsolicited outreach or WhatsApp persona automation |
+
+### 20.8 Risks and open decisions
+
+- Provider terms and enforcement are the main risk: Meta's profile-building restriction/`SCAM` and `MISLEADING` policies, Twilio's simulated-scam prohibition and uncertain WhatsApp use-case approval, and Photon's deception/impersonation clauses. Default to inbound analysis + factual human replies; obtain legal/provider sign-off before production.
+- Meta BSUID/username-only users: design identity keys now, keep phone optional.
+- Onboarding delay: start adapter core and synthetic tests before account approval; do not block engineering on registration.
+- Raw payload/media sensitivity: encrypt/access-control, minimize retention, scan/quarantine, restrict downloads, audit access. Separate evidence legal hold from raw webhook/media cache.
+- Multi-worker dedupe/locks/WebSocket need shared state before horizontal scaling.
+- Cost: Meta per-market fees (service/template changes effective Oct 2026) plus Twilio USD 0.005/message if Twilio is used; monitor outbound volume and keep free-form replies in-window.
+- Open decisions: first provider, written use-case approval, permitted operator disclosure/identity, retention days, whether templates are ever allowed (recommend disabled), media scanning tool, test number/business portfolio owner.
+
+### 20.9 Documentation and verification
+
+- Full architecture/feasibility document: `docs/CHANNEL-ARCHITECTURE-WHATSAPP.md` (provider comparison, adapter protocol and typed objects, ingress/dedupe, identity, takeover, policy guard, schema proposal, dashboard/API design, testing plan, milestones, official source URLs).
+- This task made documentation changes only; no Python/JS/runtime files, `.env`, provider settings, accounts or credentials were changed. Existing runtime tests were not re-run because no runtime code changed; the last full-suite result remains **284 passed, 2 skipped** at commit `5da01fa`. Documentation task is ready for review and local commit when requested.
+
+---
+
+## 21. RC3.1 cross-channel memory regression (production finding, December 27, 2026)
+
+### 21.1 Finding
+
+Production RC3 acceptance testing found a cross-channel memory failure:
+
+- Photon WhatsApp Shared Line was activated on the same Photon number as iMessage.
+- During an authorized iMessage test, the operator told PackieAI that their favorite color was purple. PackieAI recalled purple on iMessage.
+- The same operator then asked on WhatsApp whether PackieAI remembered their favorite color. PackieAI replied: "I'm not sure—could you remind me what your favorite color is?"
+- Cross-channel memory acceptance test: **FAIL**.
+
+### 21.2 Root cause
+
+**Primary cause: contact resolution keyed identity by channel.** `contact_memory.get_or_create_contact()` looked up contacts by `(normalized_phone, platform, project_id)`. The same verified phone number on `imessage` and `whatsapp` therefore produced two different `Contact` rows and two separate `ContactMemory` records. The WhatsApp turn loaded the new, empty WhatsApp contact, so retrieval had no history. The prompt was built as a first contact (`This is a new contact...`), and the model asked the operator to repeat the fact. The iMessage memory was still persisted and retrievable under the iMessage contact; this was not a database persistence failure.
+
+**Secondary cause: deterministic fallback could pick a stored question as a fact.** Contact questions were stored as `contact_statement` facts. When the model returned no reply, `response_validator._recall_fact()` scored token overlap and could rank the earlier question "Do you remember what my favorite color is?" above the factual statement "My favorite color is purple." The fallback then produced "You told me what is your favorite color?" instead of the remembered color.
+
+Project scoping was working as designed: records with missing or different `project_id` were already rejected. The defect was the channel part of the contact identity key, not project isolation or memory storage.
+
+### 21.3 Fix and identity rules
+
+- **Unified phone contact identity within one project.** `get_or_create_contact()` now treats a valid E.164-style phone handle (`+` followed by 6–15 digits) as one identity across linked messaging channels (iMessage, WhatsApp, SMS) inside the exact same `project_id`. `metadata_json["platforms"]` records every linked channel; `platform` remains the primary channel on the oldest contact.
+- **Platform scoping kept for non-phone handles.** Email addresses, Telegram usernames and other non-phone handles still require the same `platform` as well as the same handle and project.
+- **No weakening of project isolation.** Every match still requires `recorded_project(contact.metadata_json) == project`. Legacy unassigned contacts and conversations are still never adopted by a named project. Different projects for the same phone remain separate contacts with separate memory.
+- **Existing duplicate rows are consolidated.** Production already created separate iMessage and WhatsApp contacts under the old model. On the next inbound event for that phone and project, duplicate rows are merged into the oldest contact: facts, summary segments, classifications, memory, conversations, case link and campaign attribution move to the canonical contact; facts are deduplicated and the long-term summary is rebuilt. No schema migration is needed. Deleting duplicate contact rows is automatic and project-scoped.
+- **Cross-channel retrieval and history now work.** `contact_conversations()` includes conversations owned by the canonical contact on every linked channel, and legacy unowned conversations may link across channels only for a verified phone identity in the same project. `retrieve_context()`, `_contact_history()` and fact retrieval therefore see the iMessage messages and facts during a WhatsApp turn.
+- **Fallback recall ignores stored questions.** `_recall_fact()` skips contact statements that end with `?`, so a factual statement such as "My favorite color is purple" is selected. The "What did I tell you?" fallback also skips questions.
+- **API note updated.** `/api/memory` now describes shared verified-phone memory inside one project; `serialize_memory()` returns `platforms`.
+
+### 21.4 Implementation changes
+
+| File | Change |
+| --- | --- |
+| `src/memory/contact_memory.py` | Cross-channel phone identity in `get_or_create_contact()`, `contact_platforms()`, duplicate consolidation `_merge_cross_channel_contacts()`, cross-channel legacy conversation linking for phone identities, `platforms` in serialized memory. |
+| `src/memory/response_validator.py` | `_recall_fact()` ignores stored contact questions when selecting a recall fact. |
+| `src/api/memory_routes.py` | Updated memory-scope note text. |
+| `src/tests/test_rc3_1_cross_channel_memory.py` | New synthetic regression tests: exact iMessage purple → WhatsApp recall scenario, deterministic fallback, project isolation, existing duplicate-channel consolidation, non-phone platform scoping. |
+| `src/tests/test_photon_memory.py` | Updated the old assertion that treated the same phone on WhatsApp as isolated; it now verifies shared memory within one project while keeping project isolation. |
+
+### 21.5 Regression results
+
+- New regression test `test_whatsapp_recalls_favorite_color_learned_on_imessage`: **PASS**. It reproduces the exact scenario: iMessage "My favorite color is purple.", then WhatsApp "Do you remember what my favorite color is?". It asserts one contact for both channels, linked iMessage and WhatsApp conversations, `purple` in the retrieval prompt, and `purple` in the deterministic fallback reply when the model returns an empty response.
+- Additional tests in the same file: project isolation (**PASS**), consolidation of pre-existing duplicate iMessage/WhatsApp contact rows (**PASS**), and platform scoping for non-phone handles (**PASS**).
+- Final focused run (`test_rc3_1_cross_channel_memory.py` and `test_photon_memory.py`): **16 passed**. Earlier focused run also covered `test_rc2_hardening.py` and `test_memory.py`.
+- Full suite: **288 passed, 2 skipped** (142.11s). Previous baseline at `5da01fa`: 284 passed, 2 skipped; four new tests were added.
+
+### 21.6 Production and verification limits
+
+- No production, Cloudflare, Photon, Twilio or other live settings were changed. No live message was sent. All verification used synthetic Photon webhook events and mocked LLM replies.
+- The fix reaches production only on the next approved deployment. After deployment, the first inbound message from the operator's phone on WhatsApp triggers duplicate consolidation and returns the iMessage memory. A controlled re-test on iMessage then WhatsApp is still required to confirm live behavior.
+- Working tree changes are local and uncommitted; prior audit/architecture docs from sections 20 and `PHOTON-MULTICHANNEL-AUDIT.md` remain uncommitted alongside this fix.

@@ -13,13 +13,16 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from ..core.models import (
+    Case,
     CaseConversation,
     Contact,
     ContactMemory,
     Conversation,
     ConversationMessage,
+    DistributionAttribution,
     MemoryFact,
     MemorySummarySegment,
+    ScamClassification,
 )
 from ..messaging import intel
 from ..intelligence import scam_classifier
@@ -79,6 +82,140 @@ def normalize_project(project_id: Optional[str]) -> str:
     return str(project_id).strip()
 
 
+PHONE_IDENTITY_RE = re.compile(r"\+[1-9]\d{5,14}")
+
+
+def _identity_is_phone(normalized: str) -> bool:
+    """An E.164 phone identity is the same person across linked messaging channels."""
+    return bool(normalized and PHONE_IDENTITY_RE.fullmatch(normalized))
+
+
+def contact_platforms(contact: Contact) -> list[str]:
+    """All linked channels for this contact. Phone identities may span iMessage, WhatsApp, SMS."""
+    meta = contact.metadata_json or {}
+    platforms = []
+    for value in [contact.platform] + list(meta.get("platforms") or []):
+        p = str(value or "").strip().lower()
+        if p and p not in platforms:
+            platforms.append(p)
+    return platforms
+
+
+def _merge_recent_messages(first: Optional[dict], second: Optional[dict]) -> list[dict]:
+    items = []
+    for short in (first or {}, second or {}):
+        for item in (short.get("recent_messages") or []):
+            if isinstance(item, dict):
+                items.append(item)
+    items.sort(key=lambda x: x.get("at") or "")
+    return items[-6:]
+
+
+def _merge_cross_channel_contacts(db: Session, canonical: Contact, duplicates: list[Contact]) -> Contact:
+    """Consolidate duplicate contact rows for the same phone identity and project.
+
+    Existing production rows created by the old per-channel identity model are merged
+    into the oldest contact without crossing the project boundary.
+    """
+    project = recorded_project(canonical.metadata_json)
+    platforms = contact_platforms(canonical)
+    memory = db.query(ContactMemory).filter_by(contact_id=canonical.id).first()
+    first_seen = [canonical.first_seen_at] if canonical.first_seen_at else []
+    last_seen = [canonical.last_seen_at] if canonical.last_seen_at else []
+
+    for dup in duplicates:
+        if dup.id == canonical.id:
+            continue
+        for p in contact_platforms(dup):
+            if p not in platforms:
+                platforms.append(p)
+        if dup.first_seen_at:
+            first_seen.append(dup.first_seen_at)
+        if dup.last_seen_at:
+            last_seen.append(dup.last_seen_at)
+        if not canonical.display_name and dup.display_name:
+            canonical.display_name = dup.display_name
+        if not canonical.phone_number and dup.phone_number:
+            canonical.phone_number = dup.phone_number
+
+        db.query(MemoryFact).filter_by(contact_id=dup.id).update(
+            {MemoryFact.contact_id: canonical.id}, synchronize_session=False,
+        )
+        db.query(MemorySummarySegment).filter_by(contact_id=dup.id).update(
+            {MemorySummarySegment.contact_id: canonical.id}, synchronize_session=False,
+        )
+        db.query(ScamClassification).filter_by(contact_id=dup.id).update(
+            {ScamClassification.contact_id: canonical.id}, synchronize_session=False,
+        )
+        dup_memory = db.query(ContactMemory).filter_by(contact_id=dup.id).first()
+        if dup_memory is not None:
+            if memory is None:
+                dup_memory.contact_id = canonical.id
+                memory = dup_memory
+            else:
+                short = dict(memory.short_term_context or {})
+                dup_short = dict(dup_memory.short_term_context or {})
+                short["recent_messages"] = _merge_recent_messages(short, dup_short)
+                for key, value in dup_short.items():
+                    if key != "recent_messages" and not short.get(key) and value:
+                        short[key] = value
+                memory.short_term_context = short
+                topics, seen_topics = [], set()
+                for item in list(memory.unresolved_topics or []) + list(dup_memory.unresolved_topics or []):
+                    if not isinstance(item, dict):
+                        continue
+                    key = ((item.get("from") or ""), (item.get("text") or "").lower())
+                    if key not in seen_topics:
+                        seen_topics.add(key)
+                        topics.append(item)
+                memory.unresolved_topics = topics[-8:]
+                db.delete(dup_memory)
+
+        for conv in db.query(Conversation).order_by(Conversation.id.asc()).all():
+            meta = dict(conv.metadata_json or {})
+            if meta.get("contact_id") == dup.id and recorded_project(meta) == project:
+                meta["contact_id"] = canonical.id
+                conv.metadata_json = meta
+
+        if dup.case_id and not canonical.case_id:
+            canonical.case_id = dup.case_id
+            case = db.query(Case).filter_by(id=dup.case_id).first()
+            if case is not None:
+                case.metadata_json = {
+                    **(case.metadata_json or {}),
+                    "contact_id": canonical.id,
+                    "contact_handle": canonical.normalized_phone,
+                }
+        for attr in db.query(DistributionAttribution).filter_by(contact_id=dup.id).all():
+            attr.contact_id = canonical.id
+        db.flush()
+        db.delete(dup)
+
+    canonical.metadata_json = {
+        **(canonical.metadata_json or {}),
+        "project_id": project,
+        "platforms": platforms,
+    }
+    if first_seen:
+        canonical.first_seen_at = min(first_seen, key=lambda dt: _aware(dt))
+    if last_seen:
+        canonical.last_seen_at = max(last_seen, key=lambda dt: _aware(dt))
+
+    # Deduplicate facts moved from the duplicate rows.
+    seen_facts = set()
+    for fact in db.query(MemoryFact).filter_by(contact_id=canonical.id).order_by(MemoryFact.id.asc()).all():
+        key = (fact.fact_type, " ".join((fact.fact or "").lower().split()))
+        if key in seen_facts:
+            db.delete(fact)
+        else:
+            seen_facts.add(key)
+    db.flush()
+    memory = get_memory(db, canonical)
+    rebuild_summary(db, canonical, memory)
+    db.flush()
+    return canonical
+
+
 def get_or_create_contact(
     db: Session,
     platform: str,
@@ -87,24 +224,33 @@ def get_or_create_contact(
     commit: bool = False,
     project_id: Optional[str] = None,
 ) -> Contact:
-    """One persistent identity per (sender handle, platform, project).
+    """One persistent identity per (verified phone handle, project) across channels.
 
+    A valid E.164 phone number is the same identity on iMessage, WhatsApp and SMS,
+    so memory follows the number across those channels inside one Photon project.
+    Non-phone handles (email, Telegram username) stay scoped to their platform.
     Matching requires the recorded project id to equal the incoming project exactly.
-    A legacy record with no project is never silently assigned to an unrelated project:
-    a new project-scoped contact is created instead. Duplicate ambiguous legacy rows
-    also fail closed to a new isolated contact.
+    A legacy record with no project is never silently assigned to an unrelated project.
+    Duplicate rows for the same identity and project are consolidated into the oldest row.
     """
     normalized = normalize_handle(handle)
     platform = (platform or "imessage").lower()
     project = normalize_project(project_id)
+    phone_identity = _identity_is_phone(normalized)
     candidates = (
         db.query(Contact)
-        .filter_by(normalized_phone=normalized, platform=platform)
+        .filter_by(normalized_phone=normalized)
         .order_by(Contact.id.asc())
         .all()
     )
-    matches = [c for c in candidates if recorded_project(c.metadata_json) == project]
-    contact = matches[0] if len(matches) == 1 else None
+    matches = [
+        c for c in candidates
+        if recorded_project(c.metadata_json) == project
+        and (phone_identity or (c.platform or "").lower() == platform)
+    ]
+    contact = matches[0] if matches else None
+    if contact is not None and len(matches) > 1:
+        contact = _merge_cross_channel_contacts(db, contact, matches[1:])
     now = _utcnow()
     if contact is None:
         contact = Contact(
@@ -115,7 +261,7 @@ def get_or_create_contact(
             display_name=(conversation.peer_display_name if conversation else None),
             first_seen_at=now,
             last_seen_at=now,
-            metadata_json={"project_id": project},
+            metadata_json={"project_id": project, "platforms": [platform]},
         )
         db.add(contact)
         db.flush()
@@ -123,6 +269,14 @@ def get_or_create_contact(
         db.flush()
     else:
         contact.last_seen_at = now
+        platforms = contact_platforms(contact)
+        if platform not in platforms:
+            platforms.append(platform)
+        contact.metadata_json = {
+            **(contact.metadata_json or {}),
+            "project_id": project,
+            "platforms": platforms,
+        }
         if conversation and conversation.peer_display_name and not contact.display_name:
             contact.display_name = conversation.peer_display_name
     if conversation is not None:
@@ -180,9 +334,10 @@ def link_conversations_to_case(db: Session, contact: Contact, case_id: int) -> N
 def contact_conversations(db: Session, contact: Contact) -> list[Conversation]:
     """All conversations that belong to this contact within the same project boundary.
 
-    Legacy conversations without contact_id link only when handle, platform and
-    recorded project all match. Records with a different or unknown project fail
-    closed and are never attached to another contact or project.
+    Legacy conversations without contact_id link only when handle and recorded
+    project match. For non-phone handles the platform must match too; a verified
+    phone identity may link to its conversations on another channel. Records with
+    a different or unknown project fail closed and are never attached elsewhere.
     """
     rows = db.query(Conversation).order_by(Conversation.id.asc()).all()
     contact_project = recorded_project(contact.metadata_json)
@@ -194,7 +349,7 @@ def contact_conversations(db: Session, contact: Contact) -> list[Conversation]:
             if owner == contact.id and recorded_project(meta) == contact_project:
                 linked.append(c)
             continue
-        if c.channel != contact.platform:
+        if c.channel != contact.platform and not _identity_is_phone(contact.normalized_phone):
             continue
         if normalize_handle(c.peer_handle) != contact.normalized_phone:
             continue
@@ -500,6 +655,7 @@ def serialize_memory(db: Session, contact: Contact) -> dict:
         "phone_number": contact.phone_number,
         "normalized_phone": contact.normalized_phone,
         "platform": contact.platform,
+        "platforms": contact_platforms(contact),
         "display_name": contact.display_name,
         "first_seen_at": contact.first_seen_at.isoformat() if contact.first_seen_at else None,
         "last_seen_at": contact.last_seen_at.isoformat() if contact.last_seen_at else None,

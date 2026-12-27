@@ -154,18 +154,20 @@ def test_memory_isolated_by_contact_platform_and_project(client):
     prompt_a2 = mock_a2.await_args.args[1]
     assert "mango" not in prompt_a2.lower()
 
-    # Same handle on another platform is also isolated.
+    # Same verified phone on WhatsApp inside the same project shares the contact's memory.
     _, mock_wa = _send(client, handle_a, "Hello on whatsapp", "Hello dear.",
                        event=_ev(handle_a, "Hello on whatsapp", platform="whatsapp", project="proj_one"))
-    assert "mango" not in mock_wa.await_args.args[1].lower()
+    assert "mango" in mock_wa.await_args.args[1].lower()
 
     db = SessionLocal()
     try:
         p1 = _contact_for(db, handle_a, project="proj_one")
         p2 = _contact_for(db, handle_a, project="proj_two")
-        wa = _contact_for(db, handle_a, platform="whatsapp", project="proj_one")
-        assert p1 and p2 and wa
-        assert len({p1.id, p2.id, wa.id}) == 3
+        wa_rows = db.query(Contact).filter_by(normalized_phone=handle_a, platform="whatsapp").all()
+        wa = [r for r in wa_rows if (r.metadata_json or {}).get("project_id") == "proj_one"]
+        assert p1 and p2 and not wa
+        assert p1.id != p2.id
+        assert "whatsapp" in contact_memory.contact_platforms(p1)
         facts_p1 = [f.fact for f in db.query(MemoryFact).filter_by(contact_id=p1.id).all()]
         facts_p2 = [f.fact for f in db.query(MemoryFact).filter_by(contact_id=p2.id).all()]
         assert any("mango" in f.lower() for f in facts_p1)

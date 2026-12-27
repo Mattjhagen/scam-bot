@@ -96,12 +96,18 @@ def _recall_fact(context: dict, inbound_text: str) -> str:
     q_tokens -= generic
     best, best_score = None, 0
     for fact in reversed(facts):
+        # A stored question from the contact is not a fact to recall.
+        if not fact or fact.strip().endswith("?"):
+            continue
         overlap = q_tokens & set(re.findall(r"[a-z0-9']{3,}", fact.lower()))
         if len(overlap) > best_score:
             best, best_score = fact, len(overlap)
     # "What did I tell you?" with one clear stored statement can use the latest fact.
     if best is None and re.search(r"\bwhat did i (?:tell|say)\b", inbound_text or "", re.I):
-        best = facts[-1]
+        for fact in reversed(facts):
+            if fact and not fact.strip().endswith("?"):
+                best = fact
+                break
     if not best:
         return ""
     recalled = best.strip().rstrip(".!")

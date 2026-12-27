@@ -37,7 +37,7 @@ def memory_overview(db: Session = Depends(get_db)):
         "summary_segments": db.query(MemorySummarySegment).count(),
         "retention": policy.get_retention_policy(db),
         "trusted_senders": policy.list_trusted_senders(db),
-        "note": "Memory is isolated per sender, platform and Photon project. Phone numbers are masked in logs only.",
+        "note": "Memory is isolated per sender and Photon project. A verified phone identity is shared across linked channels in the same project; non-phone handles stay platform-scoped. Phone numbers are masked in logs only.",
     }
 
 
