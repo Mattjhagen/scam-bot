@@ -30,7 +30,7 @@ from ..core.log_redaction import mask_phone
 from ..nlp.generate_reply import generate_reply_with_prompt
 from ..memory import contact_memory, policy, response_validator, retrieval
 from ..core.security import log_event, mark_untrusted, scan_prompt_injection
-from . import intel
+from . import intel, outbox
 from .fake_identity import format_identity_prompt, get_or_create_identity
 from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
 from .photon import PhotonClient, PhotonError, channel_supports_attachments
@@ -458,7 +458,17 @@ async def _generate_validated_reply(
 
 async def handle_photon_event(db: Session, event: dict) -> Optional[int]:
     """Process one Photon event safely, serialized per conversation."""
-    if not isinstance(event, dict) or event.get("type") != "message.received":
+    if not isinstance(event, dict):
+        return None
+    event_type = event.get("type")
+    if event_type in ("message.accepted", "message.delivered", "message.failed"):
+        try:
+            outbox.apply_status_event(db, event)
+        except Exception as exc:
+            logger.warning("[OUTBOX] Could not apply status event %s: %s", event_type, type(exc).__name__)
+            db.rollback()
+        return None
+    if event_type != "message.received":
         return None
     async with _conversation_lock(_event_lock_key(event)):
         return await _handle_photon_event_inner(db, event)
@@ -789,16 +799,70 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
         db.commit()
         return conversation.id
 
+    reply_type = "trusted" if conversation.mode == "trusted" else (
+        "fallback" if response_validator.is_fallback_text(reply_text) else "model"
+    )
+    inbound_key = message_id or f"msg{inbound_message.id}"
     delay = compute_reply_delay(reply_text)
     if delay > 0:
         logger.info("[HONEYPOT] Waiting %.1fs before replying to %s", delay, mask_phone(peer_handle))
         await asyncio.sleep(delay)
 
-    sent = await _send_reply(conversation, reply_text, message_id or f"msg{inbound_message.id}")
+    # Persistent transactional outbox: the outbox row commits with the inbound message and
+    # memory before any provider call. Uncertain outcomes are never retried automatically.
+    sent = None
+    outbox_meta = None
+    outbox_row = None
+    use_outbox = bool(getattr(settings, "OUTBOX_ENABLED", True))
+    if use_outbox:
+        try:
+            outbox_row, _created = outbox.enqueue_message(
+                db,
+                project_id=project_id,
+                channel=platform,
+                provider="photon",
+                conversation_id=conversation.id,
+                contact_id=contact.id if contact is not None else None,
+                inbound_message_id=inbound_message.id,
+                idempotency_key=f"reply-{inbound_key}"[:255],
+                content_type="text",
+                payload={
+                    "space_id": conversation.space_id,
+                    "sender_id": conversation.agent_id or "",
+                    "text": reply_text,
+                },
+                metadata={
+                    "persona": conversation.persona_key,
+                    "mode": conversation.mode,
+                    "inbound_message_id": inbound_message.id,
+                    "response_key": response_key,
+                    "reply_type": reply_type,
+                },
+            )
+            # Atomic commit: inbound message, memory, response claim and outbox row together.
+            db.commit()
+        except Exception as exc:
+            logger.warning("[OUTBOX] Enqueue failed; falling back to direct send: %s", type(exc).__name__)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            outbox_row = None
+        if outbox_row is not None:
+            try:
+                result = await outbox.dispatch_message(outbox_row.id, client=photon_client)
+            except Exception as exc:
+                logger.warning("[OUTBOX] Dispatch failed: %s", type(exc).__name__)
+                result = None
+            if result and result.get("sent"):
+                sent = {"id": result.get("provider_message_id") or f"outbox-{outbox_row.id}"}
+            outbox_meta = {
+                "outbox_id": outbox_row.id,
+                "outbox_state": (result or {}).get("state"),
+            }
+    if (not use_outbox) or outbox_row is None:
+        sent = await _send_reply(conversation, reply_text, inbound_key)
     if sent is not None or not photon_client.configured:
-        reply_type = "trusted" if conversation.mode == "trusted" else (
-            "fallback" if response_validator.is_fallback_text(reply_text) else "model"
-        )
         outbound = ConversationMessage(
             conversation_id=conversation.id,
             direction="outbound",
@@ -809,6 +873,7 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             meta={
                 "persona": conversation.persona_key, "mode": conversation.mode, "sent": sent is not None,
                 "inbound_message_id": inbound_message.id, "response_key": response_key, "reply_type": reply_type,
+                **(outbox_meta or {}),
             },
             created_at=datetime.now(timezone.utc),
         )

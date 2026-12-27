@@ -142,6 +142,20 @@ class _Settings:
         self.MEMORY_FACT_RETENTION_DAYS = int(os.getenv("MEMORY_FACT_RETENTION_DAYS", "0"))
         self.HONEYPOT_DUPLICATE_WINDOW_SECONDS = int(os.getenv("HONEYPOT_DUPLICATE_WINDOW_SECONDS", "90"))
         self.REPLY_MAX_TRIES = int(os.getenv("REPLY_MAX_TRIES", "2"))
+        # --- Persistent transactional outbox for authorized outbound messages (RC4) ---
+        self.OUTBOX_ENABLED = os.getenv("OUTBOX_ENABLED", "true").lower() == "true"
+        # When true, new replies wait in pending_approval until an operator approves them.
+        self.OUTBOX_REQUIRE_APPROVAL = os.getenv("OUTBOX_REQUIRE_APPROVAL", "false").lower() == "true"
+        self.OUTBOX_MAX_ATTEMPTS = int(os.getenv("OUTBOX_MAX_ATTEMPTS", "5"))
+        self.OUTBOX_BASE_BACKOFF_SECONDS = float(os.getenv("OUTBOX_BASE_BACKOFF_SECONDS", "5"))
+        self.OUTBOX_MAX_BACKOFF_SECONDS = float(os.getenv("OUTBOX_MAX_BACKOFF_SECONDS", "300"))
+        self.OUTBOX_LEASE_SECONDS = int(os.getenv("OUTBOX_LEASE_SECONDS", "60"))
+        self.OUTBOX_WORKER_ENABLED = os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true"
+        self.OUTBOX_POLL_SECONDS = float(os.getenv("OUTBOX_POLL_SECONDS", "5"))
+        self.OUTBOX_BATCH_SIZE = int(os.getenv("OUTBOX_BATCH_SIZE", "25"))
+        # A submitted message without a receipt after this many seconds becomes 'unknown'.
+        # 0 disables the stale check. Unknown messages are never retried automatically.
+        self.OUTBOX_STALE_SUBMITTED_SECONDS = int(os.getenv("OUTBOX_STALE_SUBMITTED_SECONDS", "3600"))
         # Image delivery: auto = native Photon attachment when the client supports it,
         # link = tracked link text, native = native attachment only.
         self.PHOTON_IMAGE_DELIVERY = os.getenv("PHOTON_IMAGE_DELIVERY", "auto").strip().lower()

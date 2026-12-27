@@ -789,6 +789,53 @@ class DistributionAttribution(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class OutboxMessage(Base):
+    """Persistent transactional outbox for authorized outbound messages.
+
+    One row is inserted in the same database transaction as the inbound message that
+    caused it. A dispatcher claims queued rows with a lease, sends them with a stable
+    idempotency key, and tracks provider acceptance and delivery receipts. Uncertain
+    delivery outcomes are recorded as 'unknown' and are never retried automatically.
+    """
+    __tablename__ = "outbox_messages"
+    __table_args__ = (
+        # Photon Idempotency-Key is scoped to the Project, so the same key may exist once per project.
+        UniqueConstraint("project_id", "idempotency_key", name="uq_outbox_idempotency_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    provider = Column(String(30), nullable=False, default="photon", index=True)
+    channel = Column(String(30), nullable=False, default="imessage", index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=True, index=True)
+    inbound_message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True, index=True)
+    idempotency_key = Column(String(255), nullable=False, index=True)
+    content_type = Column(String(30), nullable=False, default="text")  # text | attachment
+    payload_json = Column(MutableDict.as_mutable(JSON), default=dict)
+    # queued | pending_approval | submitted | accepted | delivered | failed | cancelled | unknown
+    state = Column(String(30), nullable=False, default="queued", index=True)
+    attempt_count = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=5, nullable=False)
+    next_attempt_at = Column(DateTime, nullable=True, index=True)
+    lease_until = Column(DateTime, nullable=True)
+    provider_message_id = Column(String(200), nullable=True, index=True)
+    response_json = Column(MutableDict.as_mutable(JSON), default=dict)
+    last_error_code = Column(String(80), nullable=True)
+    last_error = Column(Text, nullable=True)
+    explanation = Column(Text, nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)
+    cancelled_by = Column(String(120), nullable=True)
+    approved_by = Column(String(120), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    submitted_at = Column(DateTime, nullable=True)
+    accepted_at = Column(DateTime, nullable=True)
+    delivered_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
 class PublicShowcase(Base):
     """Administrator-approved public snapshot of a conversation for the live feed.
 

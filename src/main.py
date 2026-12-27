@@ -24,11 +24,13 @@ from .api.distribution_routes import router as distribution_router
 from .api.showcase_routes import router as showcase_router
 from .api.memory_routes import router as memory_router
 from .api.voice_console_routes import router as voice_console_router
+from .api.outbox_routes import router as outbox_router
 from .core.cf_access import cloudflare_access_middleware
 from .core.log_redaction import install_log_redaction
 from .core.security import security_middleware
 from .messaging.personas import seed_personas
 from .messaging.agent import resume_pending_webhook_events
+from .messaging import outbox
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
@@ -55,17 +57,29 @@ async def lifespan(app: FastAPI):
         logger.info("[STARTUP] Personas: %s", persona_result)
     finally:
         db.close()
+    # Recover the outbox after a restart: release leases held by a dead worker and flag
+    # stale submissions as unknown. Never retries uncertain outcomes automatically.
+    try:
+        logger.info("[STARTUP] Outbox recovery: %s", outbox.recover_outbox(clear_leases=True))
+    except Exception as exc:
+        logger.warning("[STARTUP] Outbox recovery failed: %s", type(exc).__name__)
     # Resume message webhook events accepted but not finished before a crash/restart.
     resume_task = asyncio.create_task(resume_pending_webhook_events())
+    outbox_task = None
+    if getattr(settings, "OUTBOX_ENABLED", True) and getattr(settings, "OUTBOX_WORKER_ENABLED", True):
+        outbox_task = asyncio.create_task(outbox.outbox_worker_loop())
     try:
         yield
     finally:
-        if not resume_task.done():
-            resume_task.cancel()
-            try:
-                await resume_task
-            except (asyncio.CancelledError, Exception):
-                pass
+        for task in (resume_task, outbox_task):
+            if task is None:
+                continue
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
 
 
 app = FastAPI(
@@ -113,6 +127,7 @@ app.include_router(admin_router)
 app.include_router(platform_router)
 app.include_router(contact_router)
 app.include_router(memory_router)
+app.include_router(outbox_router)
 app.include_router(voice_console_router)
 app.include_router(settings_router)
 app.include_router(synthetic_router)
