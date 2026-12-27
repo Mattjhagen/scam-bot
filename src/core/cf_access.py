@@ -37,6 +37,7 @@ PUBLIC_EXACT_PATHS = frozenset({
     "/telephony/call-status",
     "/telephony/stream-status",
     "/telephony/media-stream",
+    "/telephony/operator-voice",
 })
 CSRF_COOKIE_NAME = "packieai_csrf"
 CSRF_HEADER_NAME = "X-PackieAI-CSRF"

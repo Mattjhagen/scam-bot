@@ -1144,6 +1144,33 @@
             </div>
         </div>
 
+        <div class="card" id="voice-console-panel">
+            <div class="spread">
+                <div class="row" style="gap:9px">
+                    <h2 style="margin:0">Operator Voice Console</h2>
+                    <span class="badge badge-muted" id="voice-console-status">Checking...</span>
+                </div>
+                <div class="row">
+                    <button class="btn btn-sm btn-ghost" type="button" onclick="refreshVoiceConsole()">Refresh</button>
+                </div>
+            </div>
+            <p class="muted" style="margin-bottom:10px">Human-in-the-loop intelligence copilot. This RC3.1 prototype uses synthetic calls and operator-scoped short-lived tokens. Live browser audio and Photon-to-Twilio forwarding stay OFF unless explicitly enabled on the server. Internal briefing and private AI analysis are for the operator and must not be read to the caller.</p>
+            <div class="row" style="margin-bottom:10px">
+                <input class="field" id="voice-console-phone" aria-label="Synthetic caller phone" placeholder="+15550102030" value="+15550102030" style="max-width:190px">
+                <button class="btn btn-sm btn-ghost" type="button" onclick="simulateVoiceConsoleCall()">Simulate incoming call</button>
+            </div>
+            <div id="voice-console-incoming" class="row" aria-live="polite"><div class="empty-state">No incoming calls.</div></div>
+            <div id="voice-console-detail" style="margin-top:10px"><div class="empty-state">Select an incoming call to view the pre-call briefing.</div></div>
+            <div class="filter-bar" style="margin-top:10px">
+                <input class="field" id="voice-console-transcript" aria-label="Synthetic transcript line" placeholder="Synthetic transcript line for the active call" style="flex:1;min-width:220px">
+                <label class="muted" style="display:inline-flex;align-items:center;gap:5px"><input type="checkbox" id="voice-console-consent"> Caller consent confirmed (synthetic)</label>
+                <button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleSaveConsent()">Save consent</button>
+                <button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleAddTranscript('caller')">Add caller line</button>
+                <button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleAddTranscript('operator')">Add operator line</button>
+                <button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleRunAnalysis()">Private AI analysis</button>
+            </div>
+        </div>
+
         <div class="card">
             <div class="spread">
                 <h2>Public Live Feed</h2>
@@ -4069,7 +4096,7 @@ function showTab(name, el) {
     closeMenus();
     if (name === 'overview') loadOverview();
     if (name === 'inbox') { markInboxSeen(); loadConversations(); }
-    if (name === 'showcase') { initLiveOps(); loadShowcase(); }
+    if (name === 'showcase') { initLiveOps(); loadShowcase(); refreshVoiceConsole(); }
     if (name === 'personas') loadPersonas();
     if (name === 'users') loadUsers();
     if (name === 'scam-numbers') loadScamNumbers();
@@ -5846,6 +5873,185 @@ function initPremiumConsole() {
     const initial = (location.hash || '').replace('#', '');
     if (TAB_META[initial] && initial !== 'overview') showTab(initial);
     else showTab('overview');
+}
+
+/* ============================================================
+   Human-in-the-loop voice console (synthetic prototype)
+   ============================================================ */
+const voiceConsole = { token: '', expiresAt: 0, calls: [], selected: null, ws: null };
+
+async function ensureVoiceConsoleToken(force) {
+    if (!force && voiceConsole.token && Date.now() < voiceConsole.expiresAt - 10000) return voiceConsole.token;
+    const data = await api('/api/voice-console/token', { method: 'POST', body: JSON.stringify({}) });
+    voiceConsole.token = data.token;
+    voiceConsole.expiresAt = Date.now() + ((data.expires_in || 300) * 1000);
+    return data.token;
+}
+
+async function voiceConsoleApi(path, options) {
+    const token = await ensureVoiceConsoleToken(false);
+    options = options || {};
+    const headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + token });
+    return api(path, Object.assign({}, options, { headers: headers }));
+}
+
+function voiceConsoleEsc(value) { return esc(value); }
+
+function connectVoiceConsoleWs() {
+    if (!voiceConsole.token || !('WebSocket' in window)) return;
+    if (voiceConsole.ws && (voiceConsole.ws.readyState === 0 || voiceConsole.ws.readyState === 1)) return;
+    try {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(proto + '//' + location.host + '/api/voice-console/ws?token=' + encodeURIComponent(voiceConsole.token));
+        voiceConsole.ws = ws;
+        ws.onmessage = function (ev) {
+            try {
+                const msg = JSON.parse(ev.data);
+                if (msg.event === 'incoming_call') {
+                    showToast('Incoming call notification: ' + ((msg.call && msg.call.from_number) || 'unknown caller'));
+                    refreshVoiceConsole();
+                } else if (msg.event === 'call_updated' || msg.event === 'transcript_updated' || msg.event === 'private_analysis') {
+                    refreshVoiceConsole();
+                }
+            } catch (e) {}
+        };
+        ws.onclose = function () { voiceConsole.ws = null; };
+    } catch (e) {}
+}
+
+async function refreshVoiceConsole() {
+    const incomingBox = document.getElementById('voice-console-incoming');
+    const detailBox = document.getElementById('voice-console-detail');
+    if (!incomingBox || !detailBox) return;
+    if (!authReady()) {
+        setText('voice-console-status', 'Sign in to load');
+        incomingBox.innerHTML = '<div class="empty-state">Sign in to load incoming call notifications.</div>';
+        detailBox.innerHTML = '<div class="empty-state">No active call selected.</div>';
+        return;
+    }
+    try {
+        const data = await api('/api/voice-console/calls');
+        voiceConsole.calls = data.items || [];
+        const status = data.console || {};
+        setText('voice-console-status', status.enabled ? (status.live_audio_enabled ? 'Live browser audio enabled' : 'Synthetic prototype · live audio off') : 'Disabled');
+        const incoming = data.incoming || [];
+        if (!incoming.length) {
+            incomingBox.innerHTML = '<div class="empty-state">No incoming calls.</div>';
+        } else {
+            incomingBox.innerHTML = incoming.map(function (c) {
+                const cls = c.state === 'ringing' ? 'badge badge-scam' : 'badge badge-muted';
+                return '<button type="button" class="btn btn-sm btn-ghost" onclick="voiceConsoleSelect(\'' + voiceConsoleEsc(c.call_sid) + '\')">'
+                    + '<span class="' + cls + '">' + voiceConsoleEsc(c.state) + '</span> '
+                    + voiceConsoleEsc(c.from_number) + ' · ' + voiceConsoleEsc((c.briefing || {}).summary || '').slice(0, 90)
+                    + '</button>';
+            }).join(' ');
+        }
+        if (voiceConsole.selected) {
+            const selected = voiceConsole.calls.find(function (c) { return c.call_sid === voiceConsole.selected; });
+            if (selected) renderVoiceConsoleCall(selected);
+        }
+        try {
+            await ensureVoiceConsoleToken(false);
+            connectVoiceConsoleWs();
+        } catch (e) {}
+    } catch (err) {
+        setText('voice-console-status', 'Unavailable');
+        incomingBox.innerHTML = '<div class="empty-state">Voice console unavailable: ' + voiceConsoleEsc(err.message) + '</div>';
+        detailBox.innerHTML = '<div class="empty-state">No active call selected.</div>';
+    }
+}
+
+function voiceConsoleSelect(callSid) {
+    voiceConsole.selected = callSid;
+    const call = voiceConsole.calls.find(function (c) { return c.call_sid === callSid; });
+    if (call) renderVoiceConsoleCall(call);
+}
+
+function renderVoiceConsoleCall(call) {
+    const box = document.getElementById('voice-console-detail');
+    if (!box) return;
+    const b = call.briefing || {};
+    const caller = b.caller || {};
+    const risk = b.risk_classification || {};
+    const cases = (b.cases || []).map(function (c) { return voiceConsoleEsc(c.case_number + ' · ' + c.title + ' (' + c.status + ', ' + c.priority + ')'); }).join('<br>') || 'None linked';
+    const evidence = (b.evidence || []).map(function (e) { return voiceConsoleEsc(e.evidence_type + ' · ' + (e.content_preview || e.evidence_uid || '')); }).join('<br>') || 'None linked';
+    const inconsistencies = (b.known_inconsistencies || []).map(function (i) { return voiceConsoleEsc(i.source + ': ' + i.detail); }).join('<br>') || 'None recorded';
+    const transcript = (call.transcript || []).map(function (s) { return '<div><strong>' + voiceConsoleEsc(s.speaker) + ':</strong> ' + voiceConsoleEsc(s.text) + '</div>'; }).join('') || '<div class="muted">No transcript segments yet.</div>';
+    const analysis = (call.private_analysis || []).slice(-3).map(function (a) { return '<div class="muted" style="margin-top:4px">' + voiceConsoleEsc(a.summary) + '</div>'; }).join('') || '<div class="muted">No private analysis yet.</div>';
+    const consent = call.consent || {};
+    box.innerHTML = '<div class="card" style="padding:12px">'
+        + '<div class="spread"><div><strong>' + voiceConsoleEsc(caller.display_name || call.from_number) + '</strong> · ' + voiceConsoleEsc(call.from_number) + '</div>'
+        + '<span class="badge badge-muted">' + voiceConsoleEsc(call.state) + (call.muted ? ' · muted' : '') + '</span></div>'
+        + '<p style="margin:8px 0">' + voiceConsoleEsc(b.summary || call.briefing_summary || 'No briefing available.') + '</p>'
+        + '<div class="row" style="margin:8px 0;flex-wrap:wrap">'
+        + '<button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleAction(\'answer\')"' + (call.state !== 'ringing' ? ' disabled' : '') + '>Answer</button>'
+        + '<button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleAction(\'decline\')"' + (call.state !== 'ringing' ? ' disabled' : '') + '>Decline</button>'
+        + '<button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleAction(\'mute\')"' + (call.state !== 'answered' ? ' disabled' : '') + '>Mute</button>'
+        + '<button class="btn btn-sm btn-ghost" type="button" onclick="voiceConsoleAction(\'unmute\')"' + (call.state !== 'answered' ? ' disabled' : '') + '>Unmute</button>'
+        + '<button class="btn btn-sm btn-danger" type="button" onclick="voiceConsoleAction(\'end\')"' + ((call.state !== 'answered' && call.state !== 'ringing') ? ' disabled' : '') + '>End call</button>'
+        + '</div>'
+        + '<div class="grid-2" style="gap:10px">'
+        + '<div><div class="muted">Risk classification</div><div>' + voiceConsoleEsc((risk.label || 'Unclassified') + ' · ' + (risk.primary_label || '') + ' · confidence ' + Number(risk.confidence || 0).toFixed(2) + ' (heuristic)') + '</div>'
+        + '<div class="muted" style="margin-top:6px">Consent</div><div>' + voiceConsoleEsc('basis=' + (consent.basis || 'pending') + ' · transcription=' + (consent.transcription_consent ? 'yes' : 'no')) + '</div>'
+        + '<div class="muted" style="margin-top:6px">Cases</div><div>' + cases + '</div>'
+        + '<div class="muted" style="margin-top:6px">Evidence</div><div>' + evidence + '</div></div>'
+        + '<div><div class="muted">Known inconsistencies</div><div>' + inconsistencies + '</div>'
+        + '<div class="muted" style="margin-top:6px">Transcript</div><div style="max-height:150px;overflow:auto">' + transcript + '</div>'
+        + '<div class="muted" style="margin-top:6px">Private AI analysis</div>' + analysis + '</div></div>'
+        + '</div>';
+}
+
+async function simulateVoiceConsoleCall() {
+    if (!authReady()) { showToast('Sign in first', 'error'); return; }
+    const input = document.getElementById('voice-console-phone');
+    const phone = ((input && input.value) || '').trim();
+    if (!phone) { showToast('Enter a synthetic caller phone number', 'error'); return; }
+    try {
+        const data = await api('/api/voice-console/synthetic/incoming', { method: 'POST', body: JSON.stringify({ from_number: phone, to_number: '+16282982802' }) });
+        voiceConsole.selected = data.call.call_sid;
+        showToast('Synthetic incoming call created');
+        await refreshVoiceConsole();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function voiceConsoleAction(action) {
+    if (!voiceConsole.selected) { showToast('Select a call first', 'error'); return; }
+    try {
+        await voiceConsoleApi('/api/voice-console/calls/' + encodeURIComponent(voiceConsole.selected) + '/actions', { method: 'POST', body: JSON.stringify({ action: action }) });
+        showToast('Call action: ' + action);
+        await refreshVoiceConsole();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function voiceConsoleSaveConsent() {
+    if (!voiceConsole.selected) { showToast('Select a call first', 'error'); return; }
+    const checked = !!((document.getElementById('voice-console-consent') || {}).checked);
+    try {
+        await voiceConsoleApi('/api/voice-console/calls/' + encodeURIComponent(voiceConsole.selected) + '/consent', { method: 'POST', body: JSON.stringify({ ai_notice_acknowledged: checked, recording_consent: checked, transcription_consent: checked, basis: checked ? 'operator_confirmed' : 'pending' }) });
+        showToast(checked ? 'Synthetic consent recorded' : 'Consent cleared');
+        await refreshVoiceConsole();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function voiceConsoleAddTranscript(speaker) {
+    if (!voiceConsole.selected) { showToast('Select a call first', 'error'); return; }
+    const input = document.getElementById('voice-console-transcript');
+    const text = ((input && input.value) || '').trim();
+    if (!text) { showToast('Enter a transcript line', 'error'); return; }
+    try {
+        await voiceConsoleApi('/api/voice-console/calls/' + encodeURIComponent(voiceConsole.selected) + '/transcript', { method: 'POST', body: JSON.stringify({ speaker: speaker, text: text }) });
+        if (input) input.value = '';
+        await refreshVoiceConsole();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function voiceConsoleRunAnalysis() {
+    if (!voiceConsole.selected) { showToast('Select a call first', 'error'); return; }
+    try {
+        await voiceConsoleApi('/api/voice-console/calls/' + encodeURIComponent(voiceConsole.selected) + '/analysis', { method: 'POST', body: JSON.stringify({}) });
+        showToast('Private analysis updated');
+        await refreshVoiceConsole();
+    } catch (err) { showToast(err.message, 'error'); }
 }
 
 initPremiumConsole();

@@ -194,6 +194,20 @@ class _Settings:
         # Set true only when the app is reached through a trusted reverse proxy that sets client IP headers.
         self.TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "false").lower() == "true"
 
+        # --- Human-in-the-loop voice console (synthetic prototype; live answer/forwarding off by default) ---
+        self.VOICE_CONSOLE_ENABLED = os.getenv("VOICE_CONSOLE_ENABLED", "true").lower() == "true"
+        # Live browser audio and forwarding require explicit opt-in after staging verification.
+        self.VOICE_CONSOLE_LIVE_ANSWER_ENABLED = os.getenv("VOICE_CONSOLE_LIVE_ANSWER_ENABLED", "false").lower() == "true"
+        self.VOICE_FORWARDING_ENABLED = os.getenv("VOICE_FORWARDING_ENABLED", "false").lower() == "true"
+        # Synthetic incoming-call injection is allowed in non-production; production requires explicit opt-in.
+        self.VOICE_CONSOLE_SYNTHETIC_ENABLED = os.getenv("VOICE_CONSOLE_SYNTHETIC_ENABLED", "false").lower() == "true"
+        self.VOICE_CONSOLE_TOKEN_TTL_SECONDS = int(os.getenv("VOICE_CONSOLE_TOKEN_TTL_SECONDS", "300"))
+        self.VOICE_CONSOLE_OPERATOR_ID = os.getenv("VOICE_CONSOLE_OPERATOR_ID", "operator").strip() or "operator"
+        # Twilio Voice SDK browser credentials. Use a Twilio API Key/Secret, not the account auth token in the browser.
+        self.TWILIO_API_KEY_SID = os.getenv("TWILIO_API_KEY_SID", "").strip()
+        self.TWILIO_API_KEY_SECRET = os.getenv("TWILIO_API_KEY_SECRET", "").strip()
+        self.TWILIO_TWIML_APP_SID = os.getenv("TWILIO_TWIML_APP_SID", "").strip()
+
         # Environment
         self.ENV = os.getenv("ENV", "development")
         self.DEBUG = os.getenv("DEBUG", "false").lower() == "true"
@@ -234,6 +248,16 @@ def validate_startup():
         logger.warning("PHOTON_WEBHOOK_SECRET is not set — unsigned Photon webhooks will be rejected in production")
     if not settings.OWNER_PHONE:
         logger.warning("OWNER_PHONE is not set — call notifications will be skipped")
+    if settings.VOICE_CONSOLE_LIVE_ANSWER_ENABLED or settings.VOICE_FORWARDING_ENABLED:
+        missing_voice = [
+            name for name, value in (
+                ("TWILIO_API_KEY_SID", settings.TWILIO_API_KEY_SID),
+                ("TWILIO_API_KEY_SECRET", settings.TWILIO_API_KEY_SECRET),
+                ("TWILIO_TWIML_APP_SID", settings.TWILIO_TWIML_APP_SID),
+            ) if not (value or "").strip()
+        ]
+        if missing_voice:
+            logger.warning("Live voice console/forwarding enabled without Twilio browser voice configuration: %s", ", ".join(missing_voice))
     try:
         float(settings.MIN_SCAM_CONFIDENCE)
     except (TypeError, ValueError):
