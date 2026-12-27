@@ -10,9 +10,13 @@ Webhooks and tracked links stay public because external providers call them and
 they do not have a Cloudflare Access session.
 """
 
+import contextvars
+import hmac
 import logging
+import secrets
 from functools import lru_cache
 from typing import Optional
+from urllib.parse import urlsplit
 
 import jwt
 from fastapi import Request
@@ -23,6 +27,10 @@ from ..config import settings
 logger = logging.getLogger("scambot.cf_access")
 
 PUBLIC_PREFIXES = ("/health", "/webhooks/", "/t/", "/telephony/", "/d/", "/api/public/")
+CSRF_COOKIE_NAME = "packieai_csrf"
+CSRF_HEADER_NAME = "X-PackieAI-CSRF"
+STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_ACCESS_CONTEXT: contextvars.ContextVar[dict] = contextvars.ContextVar("packieai_cf_access_context", default={})
 
 
 def gate_enabled() -> bool:
@@ -43,21 +51,35 @@ def _jwks_client(team_domain: str) -> jwt.PyJWKClient:
 
 
 def verify_access_jwt(token: str, team_domain: Optional[str] = None, aud: Optional[str] = None) -> Optional[dict]:
-    """Verify a Cloudflare Access JWT. Returns claims or None."""
+    """Verify a Cloudflare Access JWT. Returns claims or None. Fail closed."""
     team = (team_domain or settings.CF_ACCESS_TEAM_DOMAIN or "").strip().rstrip("/")
     audience = (aud or settings.CF_ACCESS_AUD or "").strip()
     if not team or not audience or not token:
         return None
+    if "://" in team or "/" in team or any(ch.isspace() for ch in team):
+        return None
     try:
         signing_key = _jwks_client(team).get_signing_key_from_jwt(token)
-        return jwt.decode(
+        claims = jwt.decode(
             token,
             signing_key.key,
             algorithms=["RS256"],
             audience=audience,
             issuer=f"https://{team}",
-            options={"require": ["exp", "iat", "aud", "iss"]},
+            options={
+                "require": ["exp", "iat", "aud", "iss"],
+                "verify_signature": True,
+                "verify_exp": True,
+                "verify_iat": True,
+                "verify_aud": True,
+                "verify_iss": True,
+                "verify_nbf": True,
+            },
         )
+        # Applicable identity claims: an Access app token must identify a user or service.
+        if not (claims.get("email") or claims.get("sub") or claims.get("common_name")):
+            return None
+        return claims
     except Exception as exc:
         logger.info("Cloudflare Access token rejected: %s", exc)
         return None
@@ -69,6 +91,56 @@ def _extract_token(request: Request) -> Optional[str]:
         return header.strip()
     cookie = request.cookies.get("CF_Authorization")
     return cookie.strip() if cookie else None
+
+
+def _csrf_cookie_secure(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or "").lower()
+    return request.url.scheme == "https" or proto == "https" or bool(settings.PUBLIC_HOST)
+
+
+def _same_origin(value: str, host: str) -> bool:
+    if not value or not host:
+        return False
+    parsed = urlsplit(value)
+    return parsed.scheme in ("http", "https") and parsed.netloc.lower() == host.lower()
+
+
+def current_access_context() -> dict:
+    """Return authentication context set by the verified Cloudflare middleware only."""
+    return _ACCESS_CONTEXT.get() or {}
+
+
+def has_verified_access() -> bool:
+    """True only when middleware verified a Cloudflare Access JWT for this request."""
+    ctx = current_access_context()
+    return bool(gate_enabled() and ctx.get("verified") and ctx.get("claims"))
+
+
+def csrf_required_for_current_request() -> bool:
+    ctx = current_access_context()
+    return has_verified_access() and (ctx.get("method") or "GET").upper() in STATE_CHANGING_METHODS
+
+
+def csrf_valid_for_current_request() -> bool:
+    """Double-submit CSRF check plus same-origin checks for cookie-authenticated requests."""
+    ctx = current_access_context()
+    if not has_verified_access():
+        return False
+    cookie = ctx.get("csrf_cookie") or ""
+    header = ctx.get("csrf_header") or ""
+    if not cookie or not header or not hmac.compare_digest(str(cookie), str(header)):
+        return False
+    host = ctx.get("host") or ""
+    origin = ctx.get("origin") or ""
+    referer = ctx.get("referer") or ""
+    if origin and not _same_origin(origin, host):
+        return False
+    if referer and not _same_origin(referer, host):
+        return False
+    fetch_site = (ctx.get("sec_fetch_site") or "").lower()
+    if fetch_site and fetch_site not in ("same-origin", "none"):
+        return False
+    return True
 
 
 async def cloudflare_access_middleware(request: Request, call_next):
@@ -110,7 +182,32 @@ async def cloudflare_access_middleware(request: Request, call_next):
         )
     request.state.cf_access_email = claims.get("email")
     request.state.cf_access_claims = claims
-    return await call_next(request)
+    context_token = _ACCESS_CONTEXT.set({
+        "verified": True,
+        "claims": claims,
+        "method": request.method,
+        "host": request.headers.get("host") or request.url.netloc,
+        "origin": request.headers.get("origin") or "",
+        "referer": request.headers.get("referer") or "",
+        "sec_fetch_site": request.headers.get("sec-fetch-site") or "",
+        "csrf_cookie": request.cookies.get(CSRF_COOKIE_NAME) or "",
+        "csrf_header": request.headers.get(CSRF_HEADER_NAME) or "",
+    })
+    try:
+        response = await call_next(request)
+    finally:
+        _ACCESS_CONTEXT.reset(context_token)
+    if not request.cookies.get(CSRF_COOKIE_NAME) and hasattr(response, "set_cookie"):
+        response.set_cookie(
+            CSRF_COOKIE_NAME,
+            secrets.token_urlsafe(32),
+            max_age=28800,
+            path="/",
+            secure=_csrf_cookie_secure(request),
+            httponly=False,
+            samesite="strict",
+        )
+    return response
 
 
 def access_identity(request: Request) -> dict:

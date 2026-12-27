@@ -61,12 +61,27 @@ def _validate_twilio_request(request: Request, form_data: dict) -> bool:
 
 
 def _require_api_key(api_key: Optional[str] = None):
+    """Allow a valid API key, or a verified Cloudflare Access browser session."""
+    from ..core import cf_access
+
+    key_valid = bool(settings.API_KEY and api_key and secrets.compare_digest(str(api_key), str(settings.API_KEY)))
     if not settings.API_KEY:
         if settings.ENV == "production":
+            if cf_access.has_verified_access():
+                if cf_access.csrf_required_for_current_request() and not cf_access.csrf_valid_for_current_request():
+                    raise HTTPException(status_code=403, detail="CSRF validation failed")
+                return
             raise HTTPException(status_code=503, detail="API authentication is not configured")
+        if cf_access.csrf_required_for_current_request() and not cf_access.csrf_valid_for_current_request():
+            raise HTTPException(status_code=403, detail="CSRF validation failed")
         return
-    if not api_key or not secrets.compare_digest(str(api_key), str(settings.API_KEY)):
-        raise HTTPException(status_code=403, detail="Invalid API key")
+    if key_valid:
+        return
+    if cf_access.has_verified_access():
+        if cf_access.csrf_required_for_current_request() and not cf_access.csrf_valid_for_current_request():
+            raise HTTPException(status_code=403, detail="CSRF validation failed")
+        return
+    raise HTTPException(status_code=403, detail="Invalid API key")
 
 
 # --- Twilio Webhooks ---

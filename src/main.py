@@ -91,7 +91,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["X-API-Key", "Content-Type", "Cf-Access-Jwt-Assertion"],
+    allow_headers=["X-API-Key", "Content-Type", "Cf-Access-Jwt-Assertion", "X-PackieAI-CSRF"],
 )
 
 # Order: security middleware is added last, so it runs first and adds headers to every

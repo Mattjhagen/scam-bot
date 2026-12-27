@@ -1572,10 +1572,11 @@
     <div id="settings" class="tab-content">
         <div class="card">
             <h2>Access &amp; Dashboard API Key</h2>
-            <p class="muted" style="margin-bottom:10px">The dashboard is gated by Cloudflare Access email code when <code>CF_ACCESS_TEAM_DOMAIN</code> and <code>CF_ACCESS_AUD</code> are set on the server. Your API key is saved only in this browser (localStorage) and stays between sessions. You can update it here at any time.</p>
+            <p class="muted" style="margin-bottom:10px">When Cloudflare Access is on, your verified Access session authorizes dashboard API requests. You do not need to enter or store an API key in this browser. The optional API key field below is only for deployments without Cloudflare Access and for authorized programmatic clients.</p>
             <div class="chips" id="access-status"><span class="chip">Checking access...</span></div>
-            <div class="form-row" style="margin-top:10px">
-                <label>Dashboard API key (sent as <code>X-API-Key</code>)</label>
+            <p class="muted" id="api-key-cf-note" style="margin-top:10px;display:none">Cloudflare Access is active. No API key is stored or sent by this browser.</p>
+            <div class="form-row" id="api-key-controls" style="margin-top:10px">
+                <label>Optional fallback API key (sent as <code>X-API-Key</code> only when Cloudflare Access is off)</label>
                 <div class="row">
                     <input type="password" id="settings-api-key" placeholder="API key" autocomplete="off">
                     <button class="btn btn-sm" onclick="saveKeyFromSettings()">Update API key</button>
@@ -1710,12 +1711,50 @@
 <script>
 const state = {
     apiKey: localStorage.getItem('packieai_api_key') || localStorage.getItem('scambot_api_key') || '',
+    cfAuth: false,
     conversations: [],
     personas: [],
     numbers: [],
     currentConversation: null,
     currentShowcase: null,
 };
+
+function authReady() { return !!(state.apiKey || state.cfAuth); }
+
+function readCookie(name) {
+    try {
+        const prefix = name + '=';
+        const found = document.cookie.split(';').map(function (part) { return part.trim(); })
+            .find(function (part) { return part.indexOf(prefix) === 0; });
+        return found ? decodeURIComponent(found.slice(prefix.length)) : '';
+    } catch (e) { return ''; }
+}
+
+function authHeaders(extra, method) {
+    const headers = Object.assign({}, extra || {});
+    if (state.apiKey && !state.cfAuth) headers['X-API-Key'] = state.apiKey;
+    const verb = (method || 'GET').toUpperCase();
+    if (state.cfAuth && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(verb)) {
+        const csrf = readCookie('packieai_csrf');
+        if (csrf) headers['X-PackieAI-CSRF'] = csrf;
+    }
+    return headers;
+}
+
+function enableCloudflareAuth() {
+    state.cfAuth = true;
+    state.apiKey = '';
+    try {
+        localStorage.removeItem('packieai_api_key');
+        localStorage.removeItem('scambot_api_key');
+    } catch (e) {}
+    const keyInput = document.getElementById('settings-api-key');
+    if (keyInput) keyInput.value = '';
+    const controls = document.getElementById('api-key-controls');
+    if (controls) controls.style.display = 'none';
+    const note = document.getElementById('api-key-cf-note');
+    if (note) note.style.display = '';
+}
 
 function esc(value) {
     return String(value === null || value === undefined ? '' : value)
@@ -1728,16 +1767,6 @@ function showToast(message, type) {
     toast.textContent = message;
     toast.className = 'toast ' + (type || 'success');
     setTimeout(() => toast.classList.add('hidden'), 3500);
-}
-
-function saveKey() {
-    state.apiKey = document.getElementById('api-key').value.trim();
-    localStorage.setItem('packieai_api_key', state.apiKey);
-    const settingsKey = document.getElementById('settings-api-key');
-    if (settingsKey && settingsKey.value !== state.apiKey) settingsKey.value = state.apiKey;
-    showToast('API key saved in this browser');
-    loadOverview();
-    if (typeof startAlertPolling === 'function') startAlertPolling(true);
 }
 
 // --- PWA alerts: notify on new tracked-link hits and new conversations ---
@@ -1781,7 +1810,7 @@ async function showAlert(title, body, tag) {
 }
 
 async function pollAlerts() {
-    if (!state.apiKey || !alertsSupported() || Notification.permission !== 'granted') return;
+    if (!authReady() || !alertsSupported() || Notification.permission !== 'granted') return;
     try {
         const stats = await api('/api/stats');
         const snap = {
@@ -1816,12 +1845,11 @@ function startAlertPolling(reset) {
 
 async function api(path, options) {
     options = options || {};
-    const headers = Object.assign({}, options.headers || {});
-    if (state.apiKey) headers['X-API-Key'] = state.apiKey;
+    const headers = authHeaders(options.headers || {}, options.method || 'GET');
     if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-    const response = await fetch(path, Object.assign({}, options, { headers }));
+    const response = await fetch(path, Object.assign({}, options, { headers, credentials: 'same-origin' }));
     if (!response.ok) {
-        if (response.status === 403) throw new Error('API key missing or wrong. Enter your API key in Settings.');
+        if (response.status === 403) throw new Error(state.cfAuth ? 'Your Cloudflare Access session could not authorize this request. Reload the page.' : 'API key missing or wrong. Enter your API key in Settings.');
         let detail = response.statusText;
         try { const data = await response.json(); detail = data.detail || detail; } catch (e) {}
         throw new Error(detail || ('HTTP ' + response.status));
@@ -1833,9 +1861,8 @@ async function api(path, options) {
 
 async function downloadFile(path, filename) {
     try {
-        const headers = {};
-        if (state.apiKey) headers['X-API-Key'] = state.apiKey;
-        const response = await fetch(path, { headers });
+        const headers = authHeaders({}, 'GET');
+        const response = await fetch(path, { headers, credentials: 'same-origin' });
         if (!response.ok) {
             let detail = response.statusText;
             try { const data = await response.json(); detail = data.detail || detail; } catch (e) {}
@@ -2619,9 +2646,8 @@ async function uploadEvidence() {
     const caseId = document.getElementById('ev-case').value.trim();
     if (caseId) form.append('case_id', caseId);
     try {
-        const headers = {};
-        if (state.apiKey) headers['X-API-Key'] = state.apiKey;
-        const res = await fetch('/api/evidence', { method: 'POST', headers, body: form });
+        const headers = authHeaders({}, 'POST');
+        const res = await fetch('/api/evidence', { method: 'POST', headers, body: form, credentials: 'same-origin' });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Upload failed');
         showToast('Evidence preserved: ' + data.evidence_uid);
@@ -2640,9 +2666,8 @@ async function exportEvidence() {
         if (!body.evidence_ids.length) { showToast('No evidence to export', 'error'); return; }
     }
     try {
-        const headers = { 'Content-Type': 'application/json' };
-        if (state.apiKey) headers['X-API-Key'] = state.apiKey;
-        const res = await fetch('/api/evidence/export', { method: 'POST', headers, body: JSON.stringify(body) });
+        const headers = authHeaders({ 'Content-Type': 'application/json' }, 'POST');
+        const res = await fetch('/api/evidence/export', { method: 'POST', headers, body: JSON.stringify(body), credentials: 'same-origin' });
         if (!res.ok) { const d = await res.json(); throw new Error(d.detail || 'Export failed'); }
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
@@ -3031,13 +3056,12 @@ function saveKeyFromSettings() {
 
 async function clearApiKey() {
     if (!(await confirmAction('Remove the saved API key from this browser?'))) return;
-    document.getElementById('api-key').value = '';
     document.getElementById('settings-api-key').value = '';
     saveKey();
 }
 
 async function loadSettings() {
-    document.getElementById('settings-api-key').value = state.apiKey || '';
+    document.getElementById('settings-api-key').value = state.cfAuth ? '' : (state.apiKey || '');
     const accessBox = document.getElementById('access-status');
     try {
         const me = await api('/api/auth/me');
@@ -4072,13 +4096,15 @@ function showTab(name, el) {
    API key, alerts, account, status pills
    ============================================================ */
 function saveKey() {
-    const input = document.getElementById('settings-api-key') || document.getElementById('api-key');
+    if (state.cfAuth) {
+        showToast('Cloudflare Access is active. No API key is stored in this browser.', 'info');
+        return;
+    }
+    const input = document.getElementById('settings-api-key');
     state.apiKey = (input ? input.value : '').trim();
     safeStore.set('packieai_api_key', state.apiKey);
     const settingsKey = document.getElementById('settings-api-key');
     if (settingsKey && settingsKey.value !== state.apiKey) settingsKey.value = state.apiKey;
-    const headerKey = document.getElementById('api-key');
-    if (headerKey && headerKey.value !== state.apiKey) headerKey.value = state.apiKey;
     showToast(state.apiKey ? 'API key saved in this browser' : 'API key cleared');
     refreshShellStatus();
     if (PACKIE.tab === 'overview') loadOverview();
@@ -4150,10 +4176,10 @@ async function refreshHealth() {
 async function refreshIntegrationsPill() {
     const pill = document.getElementById('integrations-pill');
     if (!pill) return;
-    if (!state.apiKey) {
+    if (!authReady()) {
         pill.className = 'status-pill warn';
-        pill.innerHTML = '<span class="dot"></span><span class="pill-text">API key needed</span>';
-        pill.title = 'Set the dashboard API key in Settings to load integration status';
+        pill.innerHTML = '<span class="dot"></span><span class="pill-text">Access needed</span>';
+        pill.title = 'Sign in with Cloudflare Access or set the dashboard API key in Settings to load integration status';
         return;
     }
     try {
@@ -4173,6 +4199,7 @@ async function refreshIntegrationsPill() {
 async function loadAccount() {
     try {
         const me = await api('/api/auth/me');
+        if (me.gate_enabled) enableCloudflareAuth();
         const email = me.email || me.identity || '';
         if (email) {
             setText('account-name', email.split('@')[0]);
@@ -4189,14 +4216,19 @@ async function loadAccount() {
         setText('account-gate', 'Access check unavailable');
     }
     refreshShellStatus();
+    if (state.cfAuth) {
+        if (PACKIE.tab === 'overview') loadOverview();
+        loadConversations();
+    }
     loadNotifications();
 }
 
 function refreshShellStatus() {
-    setText('account-key-state', state.apiKey ? 'API key set' : 'API key not set');
-    setText('account-sub', state.apiKey ? 'API key set' : 'API key not set');
+    const label = state.cfAuth ? 'Cloudflare Access' : (state.apiKey ? 'API key set' : 'API key not set');
+    setText('account-key-state', label);
+    setText('account-sub', label);
     const dot = document.getElementById('account-key-dot');
-    if (dot) dot.className = 'status-pill ' + (state.apiKey ? 'ok' : 'warn');
+    if (dot) dot.className = 'status-pill ' + ((state.cfAuth || state.apiKey) ? 'ok' : 'warn');
     refreshIntegrationsPill();
 }
 
@@ -4226,7 +4258,7 @@ function runNotification(i) {
 }
 
 async function loadNotifications() {
-    if (!state.apiKey) { PACKIE.notifications = []; renderNotifPanel(); updateNotifBadge(); return; }
+    if (!authReady()) { PACKIE.notifications = []; renderNotifPanel(); updateNotifBadge(); return; }
     try {
         const results = await Promise.allSettled([
             api('/api/conversations?limit=8'),
@@ -4400,8 +4432,8 @@ function renderSearchResults() {
     const box = document.getElementById('search-results');
     const input = document.getElementById('global-search');
     if (!box || !input) return;
-    if (!state.apiKey) {
-        box.innerHTML = '<div class="search-empty">Enter the dashboard API key in Settings to search conversations, cases and indicators. Page search still works.</div>';
+    if (!authReady()) {
+        box.innerHTML = '<div class="search-empty">Sign in with Cloudflare Access or enter the dashboard API key in Settings to search conversations, cases and indicators. Page search still works.</div>';
         box.classList.remove('hidden');
         return;
     }
@@ -5347,7 +5379,7 @@ function pushSecurityEvent(e) {
 async function refreshLiveOps() {
     if (!PACKIE.live.seen) { await initLiveOps(); return; }
     if (PACKIE.live.paused) { renderLiveOps(); return; }
-    if (!state.apiKey) { liveStatus('error', 'API key needed'); return; }
+    if (!authReady()) { liveStatus('error', 'Access needed'); return; }
     try {
         const results = await Promise.all([
             api('/api/conversations?limit=100'),
@@ -5786,12 +5818,12 @@ function initPremiumConsole() {
     initPalette();
     updateAlertsButton();
     // keep data warm for search, badges and the command bar
-    if (state.apiKey) loadConversations();
+    if (authReady()) loadConversations();
     refreshHealth();
     loadAccount();
     refreshShellStatus();
     const bank = document.getElementById('settings-api-key');
-    if (bank) bank.value = state.apiKey || '';
+    if (bank) bank.value = state.cfAuth ? '' : (state.apiKey || '');
     document.querySelectorAll('[data-theme-choice]').forEach(function (b) {
         b.addEventListener('click', function () { setTheme(b.getAttribute('data-theme-choice')); });
     });
@@ -5809,7 +5841,7 @@ function initPremiumConsole() {
     setInterval(refreshHealth, 30000);
     setInterval(function () {
         if (PACKIE.tab === 'inbox') refreshInboxBadge();
-        if (state.apiKey) loadNotifications();
+        if (authReady()) loadNotifications();
     }, 60000);
     const initial = (location.hash || '').replace('#', '');
     if (TAB_META[initial] && initial !== 'overview') showTab(initial);
