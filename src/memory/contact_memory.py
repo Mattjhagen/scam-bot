@@ -40,6 +40,12 @@ TRIVIAL_STATEMENTS = {
     "i am alright", "i'm alright", "i think so", "i don't know", "i do not know",
 }
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+# Statements about future payments/actions are claims, not confirmed facts.
+CLAIM_PATTERNS = re.compile(
+    r"\b(i will pay|i'll pay|i will send|i'll send|i promise|i have sent|i sent the|i have paid|"
+    r"i paid|i already paid|i transferred|i am sending|i'm sending|i need you to|i want you to)\b",
+    re.IGNORECASE,
+)
 SHARED_FACT_KINDS = {"url", "email", "wallet_btc", "wallet_eth", "wallet_trx", "cashapp", "bank_account", "routing_number", "payment_method", "gift_card_brand"}
 STATEMENT_MAX_LEN = 280
 
@@ -532,8 +538,9 @@ def rebuild_summary(db: Session, contact: Contact, memory: ContactMemory) -> Non
         return list(reversed(out))
 
     contact_said = _latest("contact_statement", settings.MEMORY_SUMMARY_ITEMS)
+    verified = _latest("verified_fact", 6)
     bot_said = _latest("packieai_statement", 5)
-    unverified = _latest("unverified_claim", 4)
+    unverified = _latest("unverified_claim", 6)
     indicators = _latest("shared_indicator", 6)
     classification = scam_classifier.current_classification(db, contact.id)
     cls_text = classification.get("primary_label") or "Unclassified"
@@ -543,12 +550,14 @@ def rebuild_summary(db: Session, contact: Contact, memory: ContactMemory) -> Non
         f"Contact {contact.normalized_phone} on {contact.platform}. Messages: {contact_message_count(db, contact)}.",
         f"Assessment: {cls_text} ({classification.get('label', 'Unclassified')}).",
     ]
+    if verified:
+        lines.append("Verified facts (operator-confirmed): " + " | ".join(verified))
     if contact_said:
-        lines.append("Contact has said: " + " | ".join(contact_said))
+        lines.append("Contact has said (user-stated, not verified): " + " | ".join(contact_said))
     if bot_said:
         lines.append("You (PackieAI victim persona) have said: " + " | ".join(bot_said))
     if unverified:
-        lines.append("Claims / requests to verify: " + " | ".join(unverified))
+        lines.append("Unverified claims / assumptions (not confirmed): " + " | ".join(unverified))
     if indicators:
         lines.append("Shared indicators: " + " | ".join(indicators))
     if segments:
@@ -581,13 +590,12 @@ def ingest_inbound(
 
     # Facts: contact statements, claims and shared indicators
     for sentence in extract_statements(text or "", limit=3):
-        lowered = sentence.lower()
-        fact_type = "contact_statement"
-        if any(k in lowered for k in ("i need", "i want", "send me", "i will pay", "i promise", "i'll send")):
-            fact_type = "contact_statement"
-            confidence = 0.65
+        # Separate user-stated facts from unverified claims/assumptions (payment promises,
+        # "I sent" assertions, requests). Both are contact-derived and still unverified.
+        if CLAIM_PATTERNS.search(sentence):
+            fact_type, confidence = "unverified_claim", 0.45
         else:
-            confidence = 0.6
+            fact_type, confidence = "contact_statement", 0.6
         _add_fact(db, contact, sentence, fact_type, message.id, "inbound_message", confidence)
     for item in intel.extract_intel(text or ""):
         if item["kind"] in SHARED_FACT_KINDS:
@@ -643,6 +651,83 @@ def ingest_outbound(
     db.flush()
 
 
+def _fact_audit(db: Session, contact: Contact, entry: dict) -> None:
+    meta = dict(contact.metadata_json or {})
+    history = list(meta.get("fact_reviews") or [])
+    history.append(entry)
+    meta["fact_reviews"] = history[-50:]
+    contact.metadata_json = meta
+
+
+def confirm_fact(
+    db: Session, contact: Contact, fact_id: int, reviewer: Optional[str] = None,
+    note: Optional[str] = None, commit: bool = True,
+) -> Optional[dict]:
+    """Mark one contact-scoped fact as operator-confirmed. Never changes other contacts."""
+    from ..core.models import MemoryFact as FactModel
+
+    fact = db.query(FactModel).filter_by(id=fact_id, contact_id=contact.id).first()
+    if fact is None:
+        return None
+    fact.fact_type = "verified_fact"
+    fact.confidence = 1.0
+    fact.updated_at = _utcnow()
+    _fact_audit(db, contact, {
+        "action": "verify", "fact_id": fact.id, "reviewer": (reviewer or "operator")[:120],
+        "note": (note or "")[:500] or None, "at": _utcnow().isoformat(),
+    })
+    memory = get_memory(db, contact)
+    rebuild_summary(db, contact, memory)
+    db.flush()
+    if commit:
+        db.commit()
+    return {
+        "id": fact.id, "fact": fact.fact, "fact_type": fact.fact_type,
+        "confidence": fact.confidence, "source_message_id": fact.source_message_id,
+    }
+
+
+def correct_fact(
+    db: Session, contact: Contact, fact_id: int, corrected_text: str,
+    reviewer: Optional[str] = None, note: Optional[str] = None, commit: bool = True,
+) -> Optional[dict]:
+    """Operator correction: keep the old fact as superseded history and add a verified fact."""
+    from ..core.models import MemoryFact as FactModel
+
+    fact = db.query(FactModel).filter_by(id=fact_id, contact_id=contact.id).first()
+    if fact is None:
+        return None
+    cleaned = " ".join((corrected_text or "").split())[:STATEMENT_MAX_LEN]
+    if not cleaned:
+        raise ValueError("corrected text is required")
+    fact.fact_type = "superseded_fact"
+    fact.confidence = min(float(fact.confidence or 0.0), 0.2)
+    fact.updated_at = _utcnow()
+    corrected = _add_fact(
+        db, contact, cleaned, "verified_fact", fact.source_message_id,
+        "operator_correction", confidence=1.0,
+    )
+    if corrected is not None:
+        corrected.updated_at = _utcnow()
+    _fact_audit(db, contact, {
+        "action": "correct", "fact_id": fact.id, "corrected_fact_id": corrected.id if corrected else None,
+        "reviewer": (reviewer or "operator")[:120], "note": (note or "")[:500] or None,
+        "at": _utcnow().isoformat(),
+    })
+    memory = get_memory(db, contact)
+    rebuild_summary(db, contact, memory)
+    db.flush()
+    if commit:
+        db.commit()
+    return {
+        "superseded": {"id": fact.id, "fact": fact.fact, "fact_type": fact.fact_type, "confidence": fact.confidence},
+        "corrected": ({
+            "id": corrected.id, "fact": corrected.fact, "fact_type": corrected.fact_type,
+            "confidence": corrected.confidence, "source_message_id": corrected.source_message_id,
+        } if corrected is not None else None),
+    }
+
+
 def serialize_memory(db: Session, contact: Contact) -> dict:
     memory = get_memory(db, contact)
     facts = (
@@ -674,6 +759,7 @@ def serialize_memory(db: Session, contact: Contact) -> dict:
             "shared_indicators": [f.fact for f in facts if f.fact_type == "shared_indicator"],
             "verified_facts": [f.fact for f in facts if f.fact_type == "verified_fact"],
             "unverified_claims": [f.fact for f in facts if f.fact_type == "unverified_claim"],
+            "superseded_facts": [f.fact for f in facts if f.fact_type == "superseded_fact"],
             "all": [{"id": f.id, "fact": f.fact, "fact_type": f.fact_type, "confidence": f.confidence,
                      "source_message_id": f.source_message_id, "source_type": f.source_type,
                      "updated_at": f.updated_at.isoformat() if f.updated_at else None} for f in facts],

@@ -165,6 +165,8 @@ def retrieve_context(
         return out
 
     contact_facts = list(reversed(_unique("contact_statement", 12)))
+    verified_facts = list(reversed(_unique("verified_fact", 12)))
+    unverified_claims = list(reversed(_unique("unverified_claim", 10)))
     bot_facts = list(reversed(_unique("packieai_statement", 10)))
     indicators = list(reversed(_unique("shared_indicator", 8)))
 
@@ -208,7 +210,9 @@ def retrieve_context(
         ],
         "long_term_summary": memory.long_term_summary,
         "established_facts": {
+            "verified_facts": verified_facts,
             "contact_statements": contact_facts,
+            "unverified_claims": unverified_claims,
             "packieai_statements": bot_facts,
             "shared_indicators": indicators,
         },
@@ -263,8 +267,12 @@ def build_memory_prompt(context: dict) -> str:
     facts = context.get("established_facts") or {}
     if facts.get("packieai_statements"):
         parts.append("Things YOU already told them (your own earlier statements, not user-stated facts; never contradict these):\n- " + "\n- ".join(facts["packieai_statements"][:8]))
+    if facts.get("verified_facts"):
+        parts.append("Verified facts (confirmed by an operator; rely on these):\n- " + "\n- ".join(facts["verified_facts"][:10]))
     if facts.get("contact_statements"):
         parts.append("Things THEY already told you (user-stated information, not verified truth):\n- " + "\n- ".join(facts["contact_statements"][:10]))
+    if facts.get("unverified_claims"):
+        parts.append("Unverified claims or assumptions from them (NOT confirmed; do not treat as fact):\n- " + "\n- ".join(facts["unverified_claims"][:8]))
     relevant_facts = context.get("relevant_facts") or []
     if relevant_facts:
         lines = []
@@ -302,8 +310,9 @@ def build_memory_prompt(context: dict) -> str:
             f"current_topic={(state.get('current_topic') or 'unknown')[:160]}"
         )
     parts.append(
-        "Use this memory naturally, like a real person. Address the latest inbound message directly, stay on its topic, "
-        "and do not change subject. Distinguish what they stated (user-stated) from your own assumptions or persona statements. "
+        "Messages are ordered oldest to newest. Answer the latest inbound message directly, stay on its topic, "
+        "and do not change subject or reply to an earlier message. Distinguish verified facts from unverified claims, "
+        "what they stated (user-stated), and your own assumptions or persona statements. "
         "If you are not sure about something, ask a simple question instead of inventing an answer. "
         "Do not repeat a previous fallback or reply when a grounded answer is available."
     )

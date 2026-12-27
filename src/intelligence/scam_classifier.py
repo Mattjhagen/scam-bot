@@ -429,14 +429,13 @@ def set_operator_review(
 
 
 def _contact_conversations(db: Session, contact: Contact) -> list[Conversation]:
-    """All conversations linked to this contact (by metadata contact_id or normalized peer handle)."""
-    rows = db.query(Conversation).all()
-    linked = []
-    for conv in rows:
-        meta = conv.metadata_json or {}
-        if meta.get("contact_id") == contact.id:
-            linked.append(conv)
-    return linked
+    """All conversations linked to this contact inside its own project boundary."""
+    try:
+        from ..memory.contact_memory import contact_conversations
+        return contact_conversations(db, contact)
+    except Exception:
+        rows = db.query(Conversation).all()
+        return [conv for conv in rows if (conv.metadata_json or {}).get("contact_id") == contact.id]
 
 
 def current_classification(db: Session, contact_id: int) -> dict:

@@ -274,7 +274,7 @@ def probe_contact_memory(db: Session, contact: Contact, query: str) -> dict:
     if context.get("contact_id") != contact.id:
         leaks.append({"kind": "wrong_contact_id", "value": context.get("contact_id")})
     facts_ctx = context.get("established_facts") or {}
-    for kind in ("contact_statements", "packieai_statements", "shared_indicators"):
+    for kind in ("verified_facts", "contact_statements", "unverified_claims", "packieai_statements", "shared_indicators"):
         for fact in facts_ctx.get(kind) or []:
             if fact not in own_facts:
                 leaks.append({"kind": f"foreign_fact:{kind}", "value": fact[:120]})
@@ -293,7 +293,9 @@ def probe_contact_memory(db: Session, contact: Contact, query: str) -> dict:
         "recent_message_count": len(context.get("recent_messages") or []),
         "relevant_history_count": len(context.get("relevant_history") or []),
         "summary_present": bool(context.get("long_term_summary")),
+        "verified_facts": (context.get("established_facts") or {}).get("verified_facts") or [],
         "contact_statements": (context.get("established_facts") or {}).get("contact_statements") or [],
+        "unverified_claims": (context.get("established_facts") or {}).get("unverified_claims") or [],
         "packieai_statements": (context.get("established_facts") or {}).get("packieai_statements") or [],
         "shared_indicators": (context.get("established_facts") or {}).get("shared_indicators") or [],
         "isolation_ok": len(leaks) == 0,

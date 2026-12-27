@@ -88,14 +88,18 @@ def _recall_fact(context: dict, inbound_text: str) -> str:
     """Answer a direct recall question only from stored user-stated facts. Never invent."""
     if not RECALL_QUESTION_RE.search(inbound_text or ""):
         return ""
-    facts = (context.get("established_facts") or {}).get("contact_statements") or []
+    established = context.get("established_facts") or {}
+    verified = [f for f in (established.get("verified_facts") or []) if f]
+    statements = [f for f in (established.get("contact_statements") or []) if f]
+    # Prefer operator-confirmed facts; never surface stored questions or unverified claims.
+    facts = list(reversed(verified)) + list(reversed(statements))
     if not facts:
         return ""
     q_tokens = set(re.findall(r"[a-z0-9']{3,}", (inbound_text or "").lower()))
     generic = {"what", "did", "tell", "said", "say", "remember", "your", "was", "were", "have", "that", "this", "about"}
     q_tokens -= generic
     best, best_score = None, 0
-    for fact in reversed(facts):
+    for fact in facts:
         # A stored question from the contact is not a fact to recall.
         if not fact or fact.strip().endswith("?"):
             continue
@@ -104,7 +108,7 @@ def _recall_fact(context: dict, inbound_text: str) -> str:
             best, best_score = fact, len(overlap)
     # "What did I tell you?" with one clear stored statement can use the latest fact.
     if best is None and re.search(r"\bwhat did i (?:tell|say)\b", inbound_text or "", re.I):
-        for fact in reversed(facts):
+        for fact in facts:
             if fact and not fact.strip().endswith("?"):
                 best = fact
                 break
@@ -163,7 +167,9 @@ def validate_reply(reply: str, context: Optional[dict], inbound_text: str, perso
 
     grounding_parts = [inbound_text or "", context.get("long_term_summary") or ""]
     facts = context.get("established_facts") or {}
+    grounding_parts += facts.get("verified_facts") or []
     grounding_parts += facts.get("contact_statements") or []
+    grounding_parts += facts.get("unverified_claims") or []
     grounding_parts += facts.get("packieai_statements") or []
     grounding_parts += facts.get("shared_indicators") or []
     for item in (context.get("recent_messages") or []):
