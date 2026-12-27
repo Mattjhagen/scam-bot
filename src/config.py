@@ -156,6 +156,9 @@ class _Settings:
         # A submitted message without a receipt after this many seconds becomes 'unknown'.
         # 0 disables the stale check. Unknown messages are never retried automatically.
         self.OUTBOX_STALE_SUBMITTED_SECONDS = int(os.getenv("OUTBOX_STALE_SUBMITTED_SECONDS", "3600"))
+        # Inbox manual intervention: WhatsApp Business free-form window and text limit.
+        self.INBOX_WHATSAPP_WINDOW_SECONDS = int(os.getenv("INBOX_WHATSAPP_WINDOW_SECONDS", "86400"))
+        self.INBOX_MANUAL_MAX_LENGTH = int(os.getenv("INBOX_MANUAL_MAX_LENGTH", "4000"))
         # Image delivery: auto = native Photon attachment when the client supports it,
         # link = tracked link text, native = native attachment only.
         self.PHOTON_IMAGE_DELIVERY = os.getenv("PHOTON_IMAGE_DELIVERY", "auto").strip().lower()

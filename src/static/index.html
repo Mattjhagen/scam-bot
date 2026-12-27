@@ -568,6 +568,27 @@
         .bubble .time { display: block; font-size: 10px; opacity: 0.55; margin-top: 4px; text-align: right; }
         .bubble .att-note { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; opacity: 0.8; margin-bottom: 3px; }
         .thread-foot { padding: 9px 14px; border-top: 1px solid var(--border); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        .mode-switch { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+        .mode-switch .btn[aria-pressed="true"] { box-shadow: 0 0 0 2px rgba(124, 108, 255, 0.45); }
+        .inbox-composer { border-top: 1px solid var(--border); padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; background: var(--bg-2); }
+        [data-theme="light"] .inbox-composer { background: var(--surface-2); }
+        .inbox-composer textarea { width: 100%; min-height: 52px; resize: vertical; background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: 10px; color: var(--text); padding: 8px 10px; font: inherit; font-size: 13px; line-height: 1.45; outline: none; box-sizing: border-box; }
+        [data-theme="light"] .inbox-composer textarea { background: #fff; }
+        .inbox-composer textarea:focus { border-color: rgba(124, 108, 255, 0.75); box-shadow: var(--ring); }
+        .inbox-composer .composer-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+        .composer-hint { font-size: 11.5px; color: var(--muted); }
+        .composer-status { font-size: 12px; color: var(--text); word-break: break-word; }
+        .composer-status.st-bad, .composer-error { color: #fda4af; font-size: 12px; word-break: break-word; }
+        [data-theme="light"] .composer-status.st-bad, [data-theme="light"] .composer-error { color: #be123c; }
+        .msg-status { display: inline-block; margin-top: 4px; font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.2); color: inherit; }
+        .bubble.in .msg-status { background: rgba(148, 163, 184, 0.18); }
+        .msg-status.st-ok { background: rgba(52, 211, 153, 0.3); }
+        .msg-status.st-warn { background: rgba(251, 191, 36, 0.3); }
+        .msg-status.st-bad { background: rgba(244, 63, 94, 0.36); }
+        .bubble .msg-meta-line { display: block; font-size: 10px; opacity: 0.68; margin-top: 3px; white-space: normal; word-break: break-all; }
+        .handoff-notice { margin: 8px 14px 0; padding: 8px 10px; border: 1px solid rgba(251, 191, 36, 0.35); background: var(--warning-soft); border-radius: 10px; font-size: 12px; color: var(--text); }
+        .handoff-notice ul { margin: 4px 0 0 16px; padding: 0; }
+        .handoff-notice.st-safe { border-color: rgba(52, 211, 153, 0.3); background: var(--success-soft); }
         .thread-empty { flex: 1; display: grid; place-items: center; text-align: center; padding: 30px; color: var(--muted); }
         .thread-empty .icon { width: 34px; height: 34px; opacity: 0.4; margin-bottom: 8px; }
         .context-col { overflow-y: auto; }
@@ -758,6 +779,11 @@
             .inbox-col.list-col { max-height: 320px; }
             .thread-panel { min-height: 420px; }
             .bubble { max-width: 90%; }
+            .inbox-composer { padding: 10px; }
+            .inbox-composer .composer-row { align-items: stretch; }
+            .inbox-composer .composer-row .btn { width: 100%; }
+            .thread-head { padding: 10px; }
+            .handoff-notice { margin: 8px 10px 0; }
             .card { padding: 15px; }
             th, td { padding: 9px 8px; font-size: 12.5px; }
             .search-box { width: 100%; }
@@ -2052,10 +2078,19 @@ async function openConversation(id) {
         state.currentShowcase = (showcaseData.items && showcaseData.items[0]) || null;
         state.personas = Array.isArray(personasData) ? personasData : (personasData.items || []);
         document.getElementById('modal-title').textContent = 'Conversation #' + conv.id + ' - ' + conv.peer_handle;
-        const messages = conv.messages.map(m =>
-            '<div class="bubble ' + (m.direction === 'inbound' ? 'in' : 'out') + '">' +
-            '<span class="who">' + (m.direction === 'inbound' ? 'Scammer' : 'Bot') + ' - ' + esc(fmtDate(m.created_at)) + '</span>' +
-            esc(m.text || '[no text]') + '</div>').join('');
+        const messages = conv.messages.map(m => {
+            const meta = m.meta || {};
+            const inbound = m.direction === 'inbound';
+            const manualOut = !inbound && meta.source === 'operator_manual';
+            const who = inbound ? 'Scammer' : (manualOut ? ('Operator' + (meta.operator ? ' · ' + meta.operator : '')) : 'Bot');
+            const st = inboxDeliveryInfo(m.delivery_status || (inbound ? null : (meta.delivery_outcome || meta.outbox_state)));
+            const stHtml = st ? '<span class="msg-status ' + st.cls + '">' + esc(st.label) + '</span>' : '';
+            const providerId = !inbound ? (m.provider_message_id || meta.provider_message_id || m.external_id) : null;
+            const metaLine = (!inbound && providerId) ? '<span class="msg-meta-line">Provider ID: ' + esc(providerId) + '</span>' : '';
+            return '<div class="bubble ' + (inbound ? 'in' : 'out') + '">' +
+                '<span class="who">' + esc(who) + ' - ' + esc(fmtDate(m.created_at)) + '</span>' +
+                esc(m.text || '[no text]') + stHtml + metaLine + '</div>';
+        }).join('');
         const intel = conv.intel.length ? conv.intel.map(e =>
             '<span class="chip"><b>' + esc(e.kind) + '</b> ' + esc(e.value) + '</span>').join('')
             : '<span class="muted">No evidence extracted yet.</span>';
@@ -2073,6 +2108,16 @@ async function openConversation(id) {
             '<option value="' + esc(p.key) + '"' + (p.key === conv.persona_key ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
         const sc = state.currentShowcase;
         const scPublished = !!(sc && sc.status === 'published');
+        const rmode = conv.reply_mode === 'manual' ? 'manual' : 'ai';
+        const interventionBox =
+            '<h3>Human intervention</h3>' +
+            inboxHandoffNoticeHtml(conv.id, 'modal') +
+            '<div class="mode-switch" role="group" aria-label="Reply mode" style="margin-bottom:8px">' +
+                '<span class="badge ' + (rmode === 'manual' ? 'badge-high' : 'badge-safe') + '" id="modal-reply-mode-badge">' + (rmode === 'manual' ? 'Manual mode - AI replies paused' : 'AI mode - automatic replies on') + '</span>' +
+                '<button class="btn btn-sm ' + (rmode === 'ai' ? '' : 'btn-ghost') + '" type="button" aria-pressed="' + (rmode === 'ai' ? 'true' : 'false') + '" onclick="setReplyMode(' + conv.id + ', \'ai\', \'modal\')">AI mode</button>' +
+                '<button class="btn btn-sm ' + (rmode === 'manual' ? '' : 'btn-ghost') + '" type="button" aria-pressed="' + (rmode === 'manual' ? 'true' : 'false') + '" onclick="setReplyMode(' + conv.id + ', \'manual\', \'modal\')">Manual mode</button>' +
+            '</div>' +
+            inboxComposerHtml(conv, 'modal');
         const defaultTitle = 'Honeypot conversation: ' + (conv.scam_type || 'suspicious contact');
         const showcaseBox =
             '<h3>Public live feed</h3>' +
@@ -2109,7 +2154,7 @@ async function openConversation(id) {
                 '<select id="modal-persona" style="padding:8px;border-radius:10px;background:#070b14;color:#e5e7eb;border:1px solid rgba(255,255,255,0.14)">' + personaOptions + '</select>' +
                 '<button class="btn btn-sm" onclick="saveConversationPersona()">Switch persona</button>' +
             '</div>' +
-            showcaseBox;
+            interventionBox + showcaseBox;
         document.getElementById('conv-modal').classList.add('open');
     } catch (err) {
         showToast('Could not load conversation: ' + err.message, 'error');
@@ -3835,7 +3880,7 @@ const TAB_META = {
 const PACKIE = {
     tab: 'overview',
     index: { numbers: [], cases: [], loadedAt: 0 },
-    inbox: { selectedId: null, detail: null, showAll: false, reveal: false },
+    inbox: { selectedId: null, detail: null, showAll: false, reveal: false, notices: {}, lastSend: {}, pendingKeys: {}, sending: {} },
     live: { paused: false, autoscroll: true, events: [], seen: null, timer: null, expanded: {}, seq: 0, status: 'connecting' },
     overview: { range: 'all', from: '', to: '', data: null, convs: [], cases: [], loading: false },
     notifications: [],
@@ -5009,7 +5054,7 @@ function conversationMatchesFilters(c, q) {
     if (filter === 'trusted' && c.mode !== 'trusted') return false;
     if (filter === 'active' && c.status === 'closed') return false;
     if (q) {
-        const hay = [c.peer_handle, c.channel, c.persona_key, c.mode, c.scam_type, c.last_message_preview].filter(Boolean).join(' ').toLowerCase();
+        const hay = [c.peer_handle, c.channel, c.persona_key, c.mode, c.reply_mode, c.scam_type, c.last_message_preview].filter(Boolean).join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
     }
     return true;
@@ -5045,6 +5090,7 @@ function renderConversations() {
             '<span class="ci-preview">' + esc(c.last_message_preview || 'No messages yet') + '</span>' +
             '<span class="ci-meta">' +
                 (c.is_scam ? '<span class="badge badge-scam">scam ' + Math.round((Number(c.scam_score) || 0) * 100) + '%</span>' : entity ? '<span class="badge badge-safe">trusted</span>' : '<span class="badge badge-muted">unclassified</span>') +
+                (c.reply_mode === 'manual' ? '<span class="badge badge-high">manual</span>' : '') +
                 (c.status === 'closed' ? '<span class="badge badge-muted">closed</span>' : '') +
                 '<span class="muted">' + (c.message_count || 0) + ' msgs</span>' +
                 '<span class="muted">· ' + esc(c.persona_key || c.mode || '-') + '</span>' +
@@ -5109,6 +5155,7 @@ function renderThread() {
     const title = maskIdentifier(c.peer_handle);
     const sc = d.showcase;
     const scPublished = !!(sc && sc.status === 'published');
+    const rmode = c.reply_mode === 'manual' ? 'manual' : 'ai';
     thread.innerHTML =
         '<div class="thread-head">' +
             '<div class="row" style="width:100%;justify-content:space-between;gap:8px;flex-wrap:nowrap">' +
@@ -5127,18 +5174,25 @@ function renderThread() {
                 (c.is_scam ? '<span class="badge badge-scam">scam ' + Math.round((Number(c.scam_score) || 0) * 100) + '%</span>' : '<span class="badge badge-muted">unclassified</span>') +
                 (c.status === 'closed' ? '<span class="badge badge-muted">closed</span>' : '<span class="badge badge-safe">active</span>') +
                 (scPublished ? '<span class="badge badge-safe">on live feed</span>' : '') +
+                '<span class="badge ' + (rmode === 'manual' ? 'badge-high' : 'badge-safe') + '" id="thread-reply-mode-badge">' + (rmode === 'manual' ? 'Manual mode - AI replies paused' : 'AI mode - automatic replies on') + '</span>' +
+                '<span class="mode-switch" role="group" aria-label="Reply mode">' +
+                    '<button class="btn btn-sm ' + (rmode === 'ai' ? '' : 'btn-ghost') + '" type="button" aria-pressed="' + (rmode === 'ai' ? 'true' : 'false') + '" onclick="setReplyMode(' + c.id + ', \'ai\')">AI mode</button>' +
+                    '<button class="btn btn-sm ' + (rmode === 'manual' ? '' : 'btn-ghost') + '" type="button" aria-pressed="' + (rmode === 'manual' ? 'true' : 'false') + '" onclick="setReplyMode(' + c.id + ', \'manual\')">Manual mode</button>' +
+                '</span>' +
             '</div>' +
         '</div>' +
+        inboxHandoffNoticeHtml(c.id, 'thread') +
         '<div class="thread-search">' +
             '<input type="search" id="thread-search" placeholder="Search messages in this conversation..." oninput="renderThreadMessages()" aria-label="Search messages">' +
             '<span class="muted" id="thread-msg-count"></span>' +
         '</div>' +
         '<div class="thread-body" id="thread-body"></div>' +
+        inboxComposerHtml(c, 'thread') +
         '<div class="thread-foot">' +
             '<button class="btn btn-sm btn-ghost" type="button" onclick="downloadFile(\'/api/conversations/' + c.id + '/transcript.txt\', \'conversation_' + c.id + '.txt\')">Transcript</button>' +
             '<button class="btn btn-sm btn-ghost" type="button" onclick="downloadFile(\'/api/conversations/' + c.id + '/audio\', \'conversation_' + c.id + '.mp3\')">TTS audio</button>' +
             '<button class="btn btn-sm btn-ghost" type="button" onclick="downloadFile(\'/api/conversations/' + c.id + '/bundle.zip\', \'bundle_' + c.id + '.zip\')">Bundle ZIP</button>' +
-            '<span class="muted" style="margin-left:auto">Delivery status is not tracked by the backend.</span>' +
+            '<span class="muted" style="margin-left:auto">Status: queued, submitted, accepted, delivered, failed or unknown. "Submitted" is not delivery.</span>' +
         '</div>';
     renderThreadMessages(true);
 }
@@ -5169,12 +5223,21 @@ function renderThreadMessages(scrollToEnd) {
     }
     html += trimmed.map(function (m) {
         const inbound = m.direction === 'inbound';
-        const who = inbound ? 'Scammer / contact' : 'PackieAI persona';
+        const meta = m.meta || {};
+        const manualOut = !inbound && meta.source === 'operator_manual';
+        const who = inbound ? 'Scammer / contact' : (manualOut ? ('Operator' + (meta.operator ? ' · ' + meta.operator : '')) : 'PackieAI persona');
         const type = (m.content_type && m.content_type !== 'text') ? m.content_type : '';
         const att = type ? '<span class="att-note">' + iconMarkup(type.includes('image') ? 'vault' : 'file', 'icon-sm') + 'Attachment: ' + esc(type) + '</span>' : '';
+        const st = inboxDeliveryInfo(m.delivery_status || (inbound ? null : (meta.delivery_outcome || meta.outbox_state)));
+        const stHtml = st ? '<span class="msg-status ' + st.cls + '">' + esc(st.label) + '</span>' : '';
+        const providerId = !inbound ? (m.provider_message_id || meta.provider_message_id || m.external_id) : null;
+        const metaLine = (!inbound && (manualOut || providerId))
+            ? '<span class="msg-meta-line">' + (manualOut ? 'Manual operator message' : '') + (manualOut && providerId ? ' · ' : '') + (providerId ? 'Provider ID: ' + esc(providerId) : '') + '</span>'
+            : '';
         return '<div class="bubble ' + (inbound ? 'in' : 'out') + '" data-msg-id="' + m.id + '">' +
             '<span class="who">' + esc(who) + '</span>' + att +
             esc(m.text || (type ? '[' + type + ']' : '[no text]')) +
+            stHtml + metaLine +
             '<span class="time" title="' + esc(fmtDate(m.created_at)) + '">' + esc(fmtDateShort(m.created_at)) + '</span></div>';
     }).join('');
     body.innerHTML = html;
@@ -5226,6 +5289,7 @@ function renderContext() {
             '<div class="score-track ' + (sev === 'critical' ? 'risk-critical' : sev === 'high' ? 'risk-high' : '') + '"><span style="width:' + Math.max(2, scorePct) + '%"></span></div>' +
             '<div class="ctx-kv"><span class="k">Scam type</span><span class="v">' + esc(c.scam_type || 'not classified') + '</span></div>' +
             '<div class="ctx-kv"><span class="k">Mode</span><span class="v">' + esc(c.mode || 'honeypot') + '</span></div>' +
+            '<div class="ctx-kv"><span class="k">Reply mode</span><span class="v">' + (c.reply_mode === 'manual' ? 'Manual (AI replies paused)' : 'AI (automatic replies)') + '</span></div>' +
             '<div class="ctx-kv"><span class="k">Tracked hits</span><span class="v">' + (c.tracked_hits || 0) + '</span></div>' +
             '<div class="muted" style="margin-top:6px">AI classification assessment, not a legal finding.</div>' +
         '</div>' +
@@ -5265,6 +5329,137 @@ function renderContext() {
             '<textarea id="thread-notes" placeholder="Private analyst notes for this conversation..." aria-label="Analyst notes">' + esc(notes) + '</textarea>' +
             '<div class="row" style="margin-top:6px"><button class="btn btn-sm btn-ghost" type="button" onclick="saveThreadNotes(' + c.id + ')">Save notes</button></div>' +
         '</div>';
+}
+
+function inboxDeliveryInfo(state) {
+    if (!state) return null;
+    const map = {
+        queued: { label: 'Queued', cls: 'st-muted' },
+        pending_approval: { label: 'Pending approval', cls: 'st-muted' },
+        submitted: { label: 'Submitted - not delivered yet', cls: 'st-warn' },
+        accepted: { label: 'Accepted - awaiting delivery receipt', cls: 'st-warn' },
+        delivered: { label: 'Delivered', cls: 'st-ok' },
+        failed: { label: 'Failed - not sent', cls: 'st-bad' },
+        cancelled: { label: 'Cancelled - not sent', cls: 'st-muted' },
+        unknown: { label: 'Unknown outcome - may or may not be delivered', cls: 'st-bad' }
+    };
+    return map[state] || { label: String(state), cls: 'st-muted' };
+}
+
+function renderSendStatusHtml(data) {
+    const info = inboxDeliveryInfo(data.state) || { label: data.state_label || data.state || 'Status unknown' };
+    let text = 'Last manual send: ' + info.label + '.';
+    if (data.provider_message_id) text += ' Provider ID: ' + data.provider_message_id + '.';
+    if (data.explanation) text += ' ' + data.explanation;
+    if (data.duplicate_request) text += ' Duplicate request: no new message was sent.';
+    return esc(text);
+}
+
+function clearManualError(surface, id) {
+    const p = surface === 'modal' ? 'modal' : 'thread';
+    const el = document.getElementById(p + '-send-error');
+    if (el) el.textContent = '';
+}
+
+function inboxHandoffNoticeHtml(cid, prefix) {
+    const n = PACKIE.inbox.notices[cid];
+    if (!n) return '';
+    const notes = (n.handoff && n.handoff.notes) || [];
+    if (!notes.length) return '';
+    const idPrefix = prefix === 'modal' ? 'modal' : 'thread';
+    return '<div class="handoff-notice' + (n.may_still_be_delivered ? '' : ' st-safe') + '" id="' + idPrefix + '-handoff-' + cid + '" role="status">' +
+        '<strong>' + (n.reply_mode === 'manual' ? 'Switched to Manual mode' : 'Switched to AI mode') + '</strong>' +
+        '<ul>' + notes.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' +
+        '</div>';
+}
+
+function inboxComposerHtml(c, surface) {
+    const p = surface === 'modal' ? 'modal' : 'thread';
+    const ic = c.inbox_control || {};
+    const mode = ic.reply_mode === 'manual' ? 'manual' : 'ai';
+    const cap = ic.capability || {};
+    const hint = cap.can_send === false
+        ? (cap.reason || 'Manual sending is not available for this conversation.')
+        : 'Sends through this conversation\'s provider and channel as the operator. A submitted request is not a delivery confirmation.';
+    const last = PACKIE.inbox.lastSend[p + ':' + c.id];
+    const lastHtml = last ? renderSendStatusHtml(last) : '';
+    const badLast = !!(last && ['failed', 'unknown', 'cancelled'].indexOf(last.state) >= 0);
+    return '<div class="inbox-composer" id="' + p + '-composer">' +
+        '<div class="composer-row"><span class="composer-hint" id="' + p + '-composer-hint">' + esc(hint) + '</span>' +
+            '<span class="muted" style="font-size:11.5px">' + (mode === 'manual' ? 'Manual mode - AI replies paused' : 'AI mode - automatic replies on') + '</span></div>' +
+        '<textarea id="' + p + '-manual-text" maxlength="4000" placeholder="Write a manual message as the operator..." aria-label="Manual message" oninput="clearManualError(\'' + p + '\',' + c.id + ')"></textarea>' +
+        '<div class="composer-row">' +
+            '<span class="composer-hint">Saved in history with operator, timestamp and delivery status.</span>' +
+            '<button class="btn btn-sm" type="button" id="' + p + '-send-btn" onclick="sendManualMessage(' + c.id + ', \'' + p + '\')">Send manual message</button>' +
+        '</div>' +
+        '<div class="composer-status' + (badLast ? ' st-bad' : '') + '" id="' + p + '-send-status" role="status" aria-live="polite">' + lastHtml + '</div>' +
+        '<div class="composer-error" id="' + p + '-send-error" role="alert"></div>' +
+    '</div>';
+}
+
+async function setReplyMode(id, mode, surface) {
+    if (PACKIE.inbox.sending['mode:' + id]) return;
+    PACKIE.inbox.sending['mode:' + id] = true;
+    try {
+        const data = await api('/api/inbox/conversations/' + id + '/mode', {
+            method: 'POST',
+            body: JSON.stringify({ mode: mode }),
+        });
+        PACKIE.inbox.notices[id] = {
+            reply_mode: data.reply_mode,
+            handoff: data.handoff || {},
+            may_still_be_delivered: !!data.may_still_be_delivered
+        };
+        const notes = (data.handoff && data.handoff.notes) || [];
+        showToast((data.reply_mode === 'manual' ? 'Manual mode on' : 'AI mode on') + (notes.length ? ': ' + notes[0] : ''));
+        if (surface === 'modal') { await openConversation(id); } else { await reloadSelectedConversation(id); }
+    } catch (err) {
+        showToast('Could not change reply mode: ' + err.message, 'error');
+    } finally {
+        PACKIE.inbox.sending['mode:' + id] = false;
+    }
+}
+
+async function sendManualMessage(id, surface) {
+    const p = surface === 'modal' ? 'modal' : 'thread';
+    const ta = document.getElementById(p + '-manual-text');
+    const errEl = document.getElementById(p + '-send-error');
+    const btn = document.getElementById(p + '-send-btn');
+    const statusEl = document.getElementById(p + '-send-status');
+    const text = (ta && ta.value ? ta.value : '').trim();
+    if (errEl) errEl.textContent = '';
+    if (!text) {
+        if (errEl) errEl.textContent = 'Message text is required.';
+        return;
+    }
+    const sendKey = p + ':' + id;
+    if (PACKIE.inbox.sending[sendKey]) return;
+    let key = PACKIE.inbox.pendingKeys[sendKey];
+    if (!key) {
+        key = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('k' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
+        PACKIE.inbox.pendingKeys[sendKey] = key;
+    }
+    PACKIE.inbox.sending[sendKey] = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+    try {
+        const data = await api('/api/inbox/conversations/' + id + '/messages', {
+            method: 'POST',
+            body: JSON.stringify({ text: text, idempotency_key: key }),
+        });
+        delete PACKIE.inbox.pendingKeys[sendKey];
+        PACKIE.inbox.lastSend[sendKey] = data;
+        const info = inboxDeliveryInfo(data.state) || { label: data.state_label || data.state || 'Unknown' };
+        showToast('Manual message: ' + info.label + (data.provider_message_id ? ' (' + data.provider_message_id + ')' : ''));
+        if (surface === 'modal') { await openConversation(id); } else { await reloadSelectedConversation(id); }
+    } catch (err) {
+        if (errEl) errEl.textContent = err.message || 'The manual message could not be sent.';
+        if (statusEl) statusEl.textContent = '';
+        showToast('Manual send failed: ' + err.message, 'error');
+    } finally {
+        PACKIE.inbox.sending[sendKey] = false;
+        const currentBtn = document.getElementById(p + '-send-btn');
+        if (currentBtn) { currentBtn.disabled = false; currentBtn.textContent = 'Send manual message'; }
+    }
 }
 
 async function reloadSelectedConversation(id) {

@@ -25,6 +25,7 @@ from .api.showcase_routes import router as showcase_router
 from .api.memory_routes import router as memory_router
 from .api.voice_console_routes import router as voice_console_router
 from .api.outbox_routes import router as outbox_router
+from .api.inbox_routes import router as inbox_router
 from .core.cf_access import cloudflare_access_middleware
 from .core.log_redaction import install_log_redaction
 from .core.security import security_middleware
@@ -128,6 +129,7 @@ app.include_router(platform_router)
 app.include_router(contact_router)
 app.include_router(memory_router)
 app.include_router(outbox_router)
+app.include_router(inbox_router)
 app.include_router(voice_console_router)
 app.include_router(settings_router)
 app.include_router(synthetic_router)

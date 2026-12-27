@@ -29,6 +29,52 @@ def _tokens(text: str) -> set[str]:
     return {t for t in TOKEN_RE.findall((text or "").lower()) if t not in STOPWORDS}
 
 
+def _outbound_delivery_state(message: ConversationMessage) -> Optional[str]:
+    if message.direction != "outbound":
+        return None
+    meta = message.meta or {}
+    state = meta.get("delivery_outcome") or meta.get("outbox_state")
+    return str(state).strip().lower() if state else None
+
+
+def _message_item(message: ConversationMessage, text_limit: int = 400) -> dict:
+    """Context item with source and delivery status for outgoing messages."""
+    meta = message.meta or {}
+    item = {
+        "direction": message.direction,
+        "text": (message.text or "")[:text_limit],
+        "created_at": message.created_at.isoformat() if message.created_at else None,
+    }
+    if message.direction == "outbound":
+        item["source"] = meta.get("source") or "assistant"
+        item["delivery_status"] = _outbound_delivery_state(message)
+        if meta.get("operator"):
+            item["operator"] = meta.get("operator")
+    else:
+        item["source"] = "contact"
+    return item
+
+
+def _delivery_note(item: dict) -> str:
+    """Prompt note so the AI never assumes a failed/unknown outgoing message was seen."""
+    if item.get("direction") == "inbound":
+        return ""
+    state = item.get("delivery_status")
+    if not state:
+        return ""
+    notes = {
+        "failed": " [delivery FAILED - the contact did not receive it]",
+        "cancelled": " [cancelled - not sent]",
+        "unknown": " [delivery UNKNOWN - do not assume the contact saw it]",
+        "queued": " [queued - not sent yet]",
+        "pending_approval": " [pending approval - not sent yet]",
+        "submitted": " [submitted - not yet confirmed delivered]",
+        "accepted": " [accepted - awaiting delivery receipt]",
+        "delivered": " [delivered]",
+    }
+    return notes.get(state, f" [delivery {state}]")
+
+
 def retrieve_context(
     db: Session,
     contact: Contact,
@@ -69,9 +115,7 @@ def retrieve_context(
 
     # Last meaningful exchange before the recent window (key for returning contacts)
     earlier = [m for m in messages if m.id not in recent_ids]
-    last_exchange = []
-    for m in earlier[-2:]:
-        last_exchange.append({"direction": m.direction, "text": (m.text or "")[:400], "created_at": m.created_at.isoformat() if m.created_at else None})
+    last_exchange = [_message_item(m) for m in earlier[-4:]]
 
     # Keyword retrieval across ALL older contact-scoped messages (not a fixed recent window),
     # so facts from conversations 30, 90 or 365+ days old remain retrievable.
@@ -100,12 +144,10 @@ def retrieve_context(
                 scored.append((len(overlap), m))
         scored.sort(key=lambda x: (x[0], x[1].id), reverse=True)
         for score, m in scored[:4]:
-            relevant.append({
-                "direction": m.direction, "text": m.text[:400],
-                "created_at": m.created_at.isoformat() if m.created_at else None,
-                "source_message_id": m.id,
-                "matched_keywords": sorted(query_tokens & _tokens(m.text)),
-            })
+            item = _message_item(m)
+            item["source_message_id"] = m.id
+            item["matched_keywords"] = sorted(query_tokens & _tokens(m.text))
+            relevant.append(item)
         relevant.sort(key=lambda r: r["created_at"] or "")
 
     facts = (
@@ -173,7 +215,12 @@ def retrieve_context(
     # Unresolved topics from before this message
     unresolved = [u for u in (memory.unresolved_topics or []) if isinstance(u, dict)]
 
-    recent_outbound = [m.text for m in messages if m.direction == "outbound" and m.text][-2:]
+    # Outgoing messages with failed/unknown/cancelled delivery are kept in history but are not
+    # presented as things the AI already said and the contact saw.
+    def _not_confirmed_unseen(m: ConversationMessage) -> bool:
+        return _outbound_delivery_state(m) not in ("failed", "unknown", "cancelled")
+
+    recent_outbound = [m.text for m in messages if m.direction == "outbound" and m.text and _not_confirmed_unseen(m)][-2:]
     prior_inbound_count = sum(1 for m in messages if m.direction == "inbound")
 
     scheduled_actions = []
@@ -203,11 +250,7 @@ def retrieve_context(
         "conversation_state": conversation_state,
         "scheduled_actions": scheduled_actions,
         "last_exchange": last_exchange,
-        "recent_messages": [
-            {"direction": m.direction, "text": (m.text or "")[:400],
-             "created_at": m.created_at.isoformat() if m.created_at else None}
-            for m in recent_msgs
-        ],
+        "recent_messages": [_message_item(m) for m in recent_msgs],
         "long_term_summary": memory.long_term_summary,
         "established_facts": {
             "verified_facts": verified_facts,
@@ -220,7 +263,10 @@ def retrieve_context(
         "relevant_history": relevant,
         "relevant_facts": relevant_facts,
         "relevant_segments": relevant_segments,
-        "last_packieai_message": next((m.text for m in reversed(messages) if m.direction == "outbound" and m.text), None),
+        "last_packieai_message": next(
+            (m.text for m in reversed(messages) if m.direction == "outbound" and m.text and _not_confirmed_unseen(m)),
+            None,
+        ),
         "recent_outbound": recent_outbound,
     }
 
@@ -285,21 +331,42 @@ def build_memory_prompt(context: dict) -> str:
     unresolved = context.get("unresolved_topics") or []
     if unresolved:
         parts.append("Open topics from before:\n- " + "\n- ".join(u.get("text", "")[:160] for u in unresolved[:4]))
+    def _who(item: dict) -> str:
+        if item.get("direction") == "inbound":
+            return "They"
+        if item.get("source") == "operator_manual":
+            operator = item.get("operator")
+            return f"Operator (manual{f', {operator}' if operator else ''})"
+        return "You"
+
     relevant = context.get("relevant_history") or []
     if relevant:
         lines = []
         for item in relevant[:4]:
-            who = "They" if item.get("direction") == "inbound" else "You"
+            who = _who(item)
             text = (item.get("text") or "").replace("\n", " ")[:220]
-            lines.append(f"- {who} earlier said: {text}")
+            lines.append(f"- {who} earlier said{_delivery_note(item)}: {text}")
         parts.append("Relevant earlier messages:\n" + "\n".join(lines))
     if context.get("last_exchange"):
         exchange = []
         for item in context["last_exchange"]:
-            who = "They" if item.get("direction") == "inbound" else "You"
-            exchange.append(f"- {who}: {(item.get('text') or '')[:220]}")
+            who = _who(item)
+            exchange.append(f"- {who}{_delivery_note(item)}: {(item.get('text') or '')[:220]}")
         if exchange:
             parts.append("Your last exchange before the recent messages:\n" + "\n".join(exchange))
+    recent = context.get("recent_messages") or []
+    notable = [
+        item for item in recent
+        if item.get("direction") == "outbound" and (
+            item.get("source") == "operator_manual"
+            or item.get("delivery_status") in ("failed", "unknown", "cancelled", "queued", "pending_approval")
+        )
+    ]
+    if notable:
+        lines = []
+        for item in notable[-6:]:
+            lines.append(f"- {_who(item)}{_delivery_note(item)}: {(item.get('text') or '').replace(chr(10), ' ')[:220]}")
+        parts.append("Recent operator/outbound messages and delivery status:\n" + "\n".join(lines))
     if context.get("relevant_segments"):
         seg_lines = [f"- messages {s.get('start_message_id')}-{s.get('end_message_id')}: {(s.get('summary') or '')[:300]}" for s in context["relevant_segments"][:3]]
         parts.append("Relevant older conversation segments:\n" + "\n".join(seg_lines))
@@ -313,6 +380,9 @@ def build_memory_prompt(context: dict) -> str:
         "Messages are ordered oldest to newest. Answer the latest inbound message directly, stay on its topic, "
         "and do not change subject or reply to an earlier message. Distinguish verified facts from unverified claims, "
         "what they stated (user-stated), and your own assumptions or persona statements. "
+        "The conversation may include operator manual messages and automated messages with delivery status. "
+        "Messages marked FAILED, cancelled, queued or delivery UNKNOWN were not confirmed as seen; "
+        "do not assume the contact received or read them. "
         "If you are not sure about something, ask a simple question instead of inventing an answer. "
         "Do not repeat a previous fallback or reply when a grounded answer is available."
     )

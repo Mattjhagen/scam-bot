@@ -30,7 +30,7 @@ from ..core.log_redaction import mask_phone
 from ..nlp.generate_reply import generate_reply_with_prompt
 from ..memory import contact_memory, policy, response_validator, retrieval
 from ..core.security import log_event, mark_untrusted, scan_prompt_injection
-from . import intel, outbox
+from . import inbox_control, intel, outbox
 from .fake_identity import format_identity_prompt, get_or_create_identity
 from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
 from .photon import PhotonClient, PhotonError, channel_supports_attachments
@@ -219,6 +219,28 @@ def parse_inbound_content(content: dict) -> Optional[tuple[str, str, dict]]:
     return "[sent a message]", ctype or "unknown", meta
 
 
+def _history_outbound_content(msg: ConversationMessage) -> str:
+    """Describe an outgoing history message so the AI never assumes a failed/unknown send was seen."""
+    meta = dict(msg.meta or {})
+    state = str(meta.get("delivery_outcome") or meta.get("outbox_state") or "").strip().lower()
+    manual = str(meta.get("source") or "") == "operator_manual"
+    base = "Operator manual message" if manual else "Earlier outgoing message"
+    if state in ("failed", "cancelled"):
+        return f"[{base} - delivery {state.upper()}; the contact did not receive it] {msg.text}"
+    if state == "unknown":
+        return f"[{base} - delivery UNKNOWN; do not assume the contact saw it] {msg.text}"
+    if state in ("queued", "pending_approval"):
+        return f"[{base} - queued, not sent yet; do not assume the contact saw it] {msg.text}"
+    if manual:
+        label = {
+            "delivered": "delivered",
+            "submitted": "submitted, not yet confirmed delivered",
+            "accepted": "accepted, waiting for delivery receipt",
+        }.get(state, state or "sent")
+        return f"[Operator manual message - {label}] {msg.text}"
+    return msg.text
+
+
 def _conversation_history(db: Session, conversation: Conversation, exclude_message_id: Optional[int] = None) -> list:
     messages = (
         db.query(ConversationMessage)
@@ -235,7 +257,7 @@ def _conversation_history(db: Session, conversation: Conversation, exclude_messa
         if msg.direction == "inbound":
             history.append({"role": "user", "content": mark_untrusted(f"Scammer: {msg.text}")})
         else:
-            history.append({"role": "assistant", "content": msg.text})
+            history.append({"role": "assistant", "content": _history_outbound_content(msg)})
     return history[-14:]
 
 
@@ -384,7 +406,7 @@ def _contact_history(db: Session, contact, conversation: Conversation, exclude_m
         if msg.direction == "inbound":
             history.append({"role": "user", "content": mark_untrusted(f"Scammer: {msg.text}")})
         else:
-            history.append({"role": "assistant", "content": msg.text})
+            history.append({"role": "assistant", "content": _history_outbound_content(msg)})
     return history[-14:]
 
 
@@ -756,6 +778,11 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
         except Exception as exc:
             logger.warning("[MEMORY] Could not retrieve context: %s", exc)
             memory_context = None
+    # Manual mode: inbound is recorded above, but no automated reply is generated or sent.
+    if inbox_control.reply_mode(conversation) == inbox_control.MANUAL:
+        logger.info("[INBOX] Conversation %s is in Manual mode; inbound recorded, automated reply skipped", conversation.id)
+        db.commit()
+        return conversation.id
     if conversation.mode == "trusted":
         reply_text = TRUSTED_REPLY
     else:
@@ -807,6 +834,15 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
     if delay > 0:
         logger.info("[HONEYPOT] Waiting %.1fs before replying to %s", delay, mask_phone(peer_handle))
         await asyncio.sleep(delay)
+    # Re-check Manual mode after any typing delay; a switch may have happened while waiting.
+    try:
+        db.refresh(conversation)
+    except Exception:
+        pass
+    if inbox_control.reply_mode(conversation) == inbox_control.MANUAL:
+        logger.info("[INBOX] Conversation %s switched to Manual before enqueue; automated reply skipped", conversation.id)
+        db.commit()
+        return conversation.id
 
     # Persistent transactional outbox: the outbox row commits with the inbound message and
     # memory before any provider call. Uncertain outcomes are never retried automatically.
@@ -837,6 +873,8 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
                     "inbound_message_id": inbound_message.id,
                     "response_key": response_key,
                     "reply_type": reply_type,
+                    "automated": True,
+                    "source": "ai_auto",
                 },
             )
             # Atomic commit: inbound message, memory, response claim and outbox row together.
@@ -861,8 +899,18 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
                 "outbox_state": (result or {}).get("state"),
             }
     if (not use_outbox) or outbox_row is None:
+        # Direct-send fallback must also respect a Manual switch made during generation.
+        try:
+            db.refresh(conversation)
+        except Exception:
+            pass
+        if inbox_control.reply_mode(conversation) == inbox_control.MANUAL:
+            logger.info("[INBOX] Conversation %s is in Manual mode; direct reply skipped", conversation.id)
+            db.commit()
+            return conversation.id
         sent = await _send_reply(conversation, reply_text, inbound_key)
-    if sent is not None or not photon_client.configured:
+    outbox_state = (outbox_meta or {}).get("outbox_state")
+    if sent is not None or (not photon_client.configured and outbox_state != outbox.CANCELLED):
         outbound = ConversationMessage(
             conversation_id=conversation.id,
             direction="outbound",
@@ -873,6 +921,7 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             meta={
                 "persona": conversation.persona_key, "mode": conversation.mode, "sent": sent is not None,
                 "inbound_message_id": inbound_message.id, "response_key": response_key, "reply_type": reply_type,
+                "source": "ai_auto", "delivery_outcome": outbox_state,
                 **(outbox_meta or {}),
             },
             created_at=datetime.now(timezone.utc),
@@ -881,6 +930,22 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
         conversation.message_count = (conversation.message_count or 0) + 1
         conversation.last_message_at = outbound.created_at
         db.flush()
+        if outbox_row is not None:
+            try:
+                # Link the history message to the outbox row and use the latest delivery state.
+                db.refresh(outbox_row)
+                row_meta = dict(outbox_row.metadata_json or {})
+                row_meta["outbound_message_id"] = outbound.id
+                outbox_row.metadata_json = row_meta
+                outbound.meta = {
+                    **(outbound.meta or {}),
+                    "outbox_state": outbox_row.state,
+                    "delivery_outcome": outbox_row.state,
+                    "provider_message_id": outbox_row.provider_message_id,
+                }
+                db.flush()
+            except Exception as exc:
+                logger.warning("[OUTBOX] Could not link outbound history: %s", type(exc).__name__)
         try:
             from ..evidence.vault import record_message_evidence
             record_message_evidence(db, conversation, outbound)
@@ -893,6 +958,13 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
                 logger.warning("[MEMORY] Could not store outbound memory: %s", exc)
 
     # Native Photon attachment delivery (neutral filename, idempotent).
+    # Never send an automated attachment after Manual mode took effect or the reply was cancelled.
+    if pending_photo is not None and (
+        inbox_control.reply_mode(conversation) == inbox_control.MANUAL
+        or (outbox_meta or {}).get("outbox_state") == outbox.CANCELLED
+    ):
+        logger.info("[INBOX] Skipping automated photo for conversation %s (Manual mode or cancelled reply)", conversation.id)
+        pending_photo = None
     if pending_photo is not None:
         attachment_id, photo_label, fallback_url = pending_photo
         photo_sent = await _send_native_photo(

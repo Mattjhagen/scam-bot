@@ -43,7 +43,7 @@ SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 # Statements about future payments/actions are claims, not confirmed facts.
 CLAIM_PATTERNS = re.compile(
     r"\b(i will pay|i'll pay|i will send|i'll send|i promise|i have sent|i sent the|i have paid|"
-    r"i paid|i already paid|i transferred|i am sending|i'm sending|i need you to|i want you to)\b",
+    r"i already paid|i transferred|i am sending|i'm sending|i need you to|i want you to)\b",
     re.IGNORECASE,
 )
 SHARED_FACT_KINDS = {"url", "email", "wallet_btc", "wallet_eth", "wallet_trx", "cashapp", "bank_account", "routing_number", "payment_method", "gift_card_brand"}

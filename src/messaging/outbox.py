@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..core.database import SessionLocal
-from ..core.models import OutboxMessage
+from ..core.models import Conversation, ConversationMessage, OutboxMessage
 from ..core.security import log_event
 
 logger = logging.getLogger("scambot.outbox")
@@ -172,6 +172,52 @@ def serialize(row: OutboxMessage) -> dict:
         "updated_at": _iso(row.updated_at),
         "transitions": list((row.metadata_json or {}).get("transitions") or []),
     }
+
+
+# Per-event-loop lock shared with Inbox mode changes and manual sends. It serializes provider
+# dispatch for one conversation against a switch to Manual mode, so an automated reply cannot
+# start after Manual mode takes effect. A dispatch already in flight finishes first.
+_DISPATCH_LOCKS: dict[tuple, asyncio.Lock] = {}
+
+
+def conversation_dispatch_lock(conversation_id: Any) -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    key = (loop_id, conversation_id if conversation_id is not None else "none")
+    lock = _DISPATCH_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _DISPATCH_LOCKS[key] = lock
+    return lock
+
+
+def is_automated_row(row: OutboxMessage) -> bool:
+    """True for automated agent replies; False for operator manual messages."""
+    meta = row.metadata_json or {}
+    if "automated" in meta:
+        return bool(meta.get("automated"))
+    if str(meta.get("source") or "") == "operator_manual" or meta.get("manual"):
+        return False
+    return meta.get("reply_type") in ("model", "fallback", "trusted") or row.inbound_message_id is not None
+
+
+def _sync_outbound_message(db: Session, row: OutboxMessage) -> None:
+    """Keep the conversation-history message's delivery outcome in step with the outbox row."""
+    meta = dict(row.metadata_json or {})
+    message_id = meta.get("outbound_message_id")
+    if not message_id:
+        return
+    message = db.query(ConversationMessage).filter_by(id=message_id).first()
+    if message is None:
+        return
+    m = dict(message.meta or {})
+    m["outbox_state"] = row.state
+    m["delivery_outcome"] = row.state
+    m["delivery_updated_at"] = _iso(_utcnow())
+    m["sent"] = row.state in SENT_STATES
+    if row.provider_message_id:
+        m["provider_message_id"] = row.provider_message_id
+        message.external_id = row.provider_message_id
+    message.meta = m
 
 
 def _backoff_seconds(attempt: int) -> float:
@@ -322,11 +368,51 @@ def _mark_error(row: OutboxMessage, exc: Exception, client_configured: bool = Tr
 async def dispatch_message(outbox_id: int, client: Any = None) -> Optional[dict]:
     """Claim and send one queued outbox message. Safe to call repeatedly."""
     db = SessionLocal()
+    conversation_id = None
+    try:
+        probe = db.query(OutboxMessage).filter_by(id=outbox_id).first()
+        conversation_id = probe.conversation_id if probe is not None else None
+    finally:
+        db.close()
+    async with conversation_dispatch_lock(conversation_id):
+        return await _dispatch_message_locked(outbox_id, client=client)
+
+
+async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Optional[dict]:
+    """Claim and send one queued row. Caller must hold conversation_dispatch_lock."""
+    db = SessionLocal()
     try:
         row = _claim(db, outbox_id)
         if row is None:
             current = db.query(OutboxMessage).filter_by(id=outbox_id).first()
             return serialize(current) if current is not None else None
+        # Race guard: never dispatch an automated reply after the conversation switched to Manual.
+        # The mode switch holds the same lock, so any switch that has completed is visible here.
+        if is_automated_row(row) and row.conversation_id:
+            from .inbox_control import MANUAL, reply_mode
+
+            conversation = db.query(Conversation).filter_by(id=row.conversation_id).first()
+            if conversation is not None and reply_mode(conversation) == MANUAL:
+                now = _utcnow()
+                row.cancelled_at = now
+                row.cancelled_by = "reply_mode_manual"
+                row.lease_until = None
+                row.next_attempt_at = None
+                # No provider call was made, so this lease must not count as a provider attempt.
+                row.attempt_count = max(0, int(row.attempt_count or 0) - 1)
+                row.last_error_code = "REPLY_MODE_MANUAL"
+                row.last_error = "Conversation switched to Manual mode before dispatch"
+                row.explanation = (
+                    "Cancelled before sending: the conversation is in Manual mode. The automated reply was not sent."
+                )
+                _record_transition(
+                    row, CANCELLED, "conversation is in Manual mode; automated reply not sent", actor="system",
+                )
+                _sync_outbound_message(db, row)
+                db.commit()
+                db.refresh(row)
+                logger.info("[OUTBOX] id=%s cancelled: conversation %s is in Manual mode", row.id, row.conversation_id)
+                return serialize(row)
         if client is None:
             from . import agent as agent_module  # lazy: agent imports outbox at runtime
             client = getattr(agent_module, "photon_client", None)
@@ -351,6 +437,7 @@ async def dispatch_message(outbox_id: int, client: Any = None) -> Optional[dict]
                 )
         except Exception as exc:
             _mark_error(row, exc, client_configured=configured)
+            _sync_outbound_message(db, row)
             db.commit()
             db.refresh(row)
             logger.info(
@@ -386,6 +473,7 @@ async def dispatch_message(outbox_id: int, client: Any = None) -> Optional[dict]
         else:
             row.explanation = explain_outcome(SUBMITTED)
             _record_transition(row, SUBMITTED, f"provider accepted send request (status={status or 'unknown'})")
+        _sync_outbound_message(db, row)
         db.commit()
         db.refresh(row)
         logger.info("[OUTBOX] id=%s state=%s provider_id=%s", row.id, row.state, row.provider_message_id)
@@ -547,6 +635,7 @@ def apply_status_event(db: Session, event: dict) -> Optional[dict]:
             row.last_error = str(detail)[:1000]
             row.explanation = explain_outcome(FAILED, row.last_error_code, row.last_error)
             _record_transition(row, FAILED, f"provider event message.failed ({row.last_error_code})", actor="provider_event")
+    _sync_outbound_message(db, row)
     db.commit()
     db.refresh(row)
     return serialize(row)
@@ -583,6 +672,7 @@ def cancel_message(db: Session, outbox_id: int, actor: str = "operator", reason:
     row.next_attempt_at = None
     row.explanation = explain_outcome(CANCELLED)
     _record_transition(row, CANCELLED, f"cancelled by operator: {reason}" if reason else "cancelled by operator", actor=actor)
+    _sync_outbound_message(db, row)
     db.commit()
     db.refresh(row)
     _audit("outbox_message_cancelled", row, actor, reason, db)
@@ -601,6 +691,7 @@ def approve_message(db: Session, outbox_id: int, actor: str = "operator") -> tup
     row.next_attempt_at = now
     row.explanation = explain_outcome(QUEUED)
     _record_transition(row, QUEUED, "approved by operator", actor=actor)
+    _sync_outbound_message(db, row)
     db.commit()
     db.refresh(row)
     _audit("outbox_message_approved", row, actor, "approved", db)
@@ -628,6 +719,7 @@ def retry_message(db: Session, outbox_id: int, actor: str = "operator", reason: 
         f"operator retry from {previous_state} ({previous_code})" if not reason else f"operator retry: {reason}",
         actor=actor,
     )
+    _sync_outbound_message(db, row)
     db.commit()
     db.refresh(row)
     _audit("outbox_message_retried", row, actor, reason, db)

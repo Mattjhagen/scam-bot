@@ -34,7 +34,7 @@ from ..core.schemas import (
     UserResponse,
     UserUpdate,
 )
-from ..messaging import intel as intel_mod
+from ..messaging import inbox_control, intel as intel_mod
 from ..messaging.agent import photon_client
 from ..messaging.personas import seed_personas
 from .routes import API_KEY_HEADER, _require_api_key
@@ -48,6 +48,25 @@ router = APIRouter()
 
 def _iso(value) -> Optional[str]:
     return value.isoformat() if value else None
+
+
+def outbox_state_label(state: Optional[str]) -> Optional[str]:
+    """Operator-facing delivery label. 'submitted' is never shown as delivered."""
+    if not state:
+        return None
+    from ..messaging import outbox
+
+    labels = {
+        outbox.QUEUED: "Queued",
+        outbox.PENDING_APPROVAL: "Pending approval",
+        outbox.SUBMITTED: "Submitted - not delivered yet",
+        outbox.ACCEPTED: "Accepted - awaiting delivery receipt",
+        outbox.DELIVERED: "Delivered",
+        outbox.FAILED: "Failed - not sent",
+        outbox.CANCELLED: "Cancelled - not sent",
+        outbox.UNKNOWN: "Unknown outcome - may or may not be delivered",
+    }
+    return labels.get(str(state), str(state))
 
 
 def _persona_dict(p: Persona) -> dict:
@@ -198,6 +217,7 @@ def _conversation_summary(db: Session, conv: Conversation) -> dict:
         "tracked_hits": hit_count,
         "last_message_preview": ((last.text or "")[:140] if last else ""),
         "notes": (conv.metadata_json or {}).get("admin_notes", ""),
+        **(inbox_control.mode_info(conv)),
     }
 
 
@@ -278,19 +298,34 @@ async def get_conversation(conversation_id: int, db: Session = Depends(get_db),
             ],
         })
     summary = _conversation_summary(db, conv)
+
+    def _message_row(m: ConversationMessage) -> dict:
+        meta = m.meta or {}
+        state = meta.get("delivery_outcome") or meta.get("outbox_state") if m.direction == "outbound" else None
+        return {
+            "id": m.id,
+            "direction": m.direction,
+            "text": m.text,
+            "content_type": m.content_type,
+            "external_id": m.external_id,
+            "meta": m.meta,
+            "operator": meta.get("operator") if m.direction == "outbound" else None,
+            "source": meta.get("source") if m.direction == "outbound" else None,
+            "delivery_status": state,
+            "delivery_label": outbox_state_label(state),
+            "provider_message_id": (meta.get("provider_message_id") or m.external_id) if m.direction == "outbound" else None,
+            "created_at": _iso(m.created_at),
+        }
+
     summary.update({
-        "messages": [
-            {
-                "id": m.id,
-                "direction": m.direction,
-                "text": m.text,
-                "content_type": m.content_type,
-                "external_id": m.external_id,
-                "meta": m.meta,
-                "created_at": _iso(m.created_at),
-            }
-            for m in messages
-        ],
+        "messages": [_message_row(m) for m in messages],
+        "inbox_control": {
+            "conversation_id": conv.id,
+            "project_id": inbox_control.conversation_project(conv),
+            "channel": conv.channel,
+            **inbox_control.mode_info(conv),
+            "capability": inbox_control.manual_send_capability(db, conv),
+        },
         "intel": [
             {
                 "id": e.id,
