@@ -330,3 +330,76 @@ Before production rollout:
 - Configure/verify `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `API_KEY` (if programmatic clients remain), and keep `LIVE_OUTBOUND_ATTACHMENTS_ENABLED=false`, `PHOTON_TYPING_INDICATORS_ENABLED=false`, memory hard caps at `0` unless operators explicitly choose otherwise.
 - Verify the real Cloudflare Access login and CSRF flow, production dashboard assets, Photon webhook signatures, single-worker health, and attachment suppression with a controlled authorized test.
 - No database migration is required for RC3.1; existing RC3 tables/records are preserved. Durable scheduling remains design-only and needs an approved additive migration before implementation.
+
+## 18. Supplemental Twilio security audit (RC3.1)
+
+This supplemental work was performed on `development/packieai-rc3.1` against the existing RC3 production baseline (`7056b1a682191bc80edf0f25bb8634844c2fb8ed`) and the prior RC3.1 commits. The new Twilio number `+16282982802` is configured for PackieAI telephony only in production environment settings; Photon remains on its existing independent number. No production credentials were requested, retrieved, printed, or embedded. No live calls, live messages, production changes, Cloudflare policy changes, deployments, pushes, or merges were performed.
+
+### 18.1 Audit findings before this supplement
+
+- All five existing HTTP telephony endpoints (`/telephony/voice`, `/telephony/transfer`, `/telephony/recording-status`, `/telephony/call-status`, `/telephony/stream-status`) called `_validate_twilio_request()` and Twilio's official `RequestValidator`.
+- `src/api/routes.py` accepted `/telephony/media-stream` immediately with `await websocket.accept()` before any Twilio signature, call-record, or session check. The handler then created a stream session directly from client-supplied `start` data with no association to an authorized call and no duplicate/replay guard.
+- `src/core/cf_access.py` had a broad `/telephony/` public-prefix exemption, which would bypass Cloudflare Access for unknown or future telephony paths.
+- HTTP URL reconstruction only used `https://{PUBLIC_HOST}{path}` or `str(request.url)` and did not robustly handle query parameters or forwarded Cloudflare proxy headers.
+- Startup only logged a warning when Twilio credentials were missing, even in production; runtime HTTP validation failed closed in production, but there was no startup requirement for complete telephony credentials or `PUBLIC_HOST`.
+- Voice TwiML did not identify PackieAI as an automated AI service and had no explicit recording/transcription consent notice. It also did not pass per-call stream authentication data.
+- No Twilio inbound SMS or MMS webhook implementation exists in the source: there is no `/telephony/sms` route, no `MessagingResponse`, no inbound Twilio message dedupe, no STOP/HELP opt-out processing, and no MMS media download/scanning. Outbound Twilio SMS exists only as owner notifications/report confirmations through `CallManager.send_sms()` / `notifier`; inbound messaging is currently Photon-only (`/webhooks/photon`) on the independent Photon number.
+
+### 18.2 Implemented changes
+
+- **New shared Twilio security helper** (`src/telephony/twilio_security.py`):
+  - `public_http_url()` reconstructs the public callback URL from `PUBLIC_HOST` (accepting a hostname or full URL defensively), falling back to `X-Forwarded-Proto`, `CF-Visitor.scheme`, `X-Forwarded-Host`, or `Host`, and includes the raw query string exactly as sent.
+  - HTTP validation requires `X-Twilio-Signature` and validates with Twilio `RequestValidator`; production rejects all callbacks when `TWILIO_AUTH_TOKEN` is missing. Development/testing keeps only the pre-existing unsigned compatibility when no token is set; production never uses it.
+  - WebSocket handshake validation checks `X-Twilio-Signature` against the exact public `wss://` stream URL, supports the documented optional trailing slash for Voice WSS handshakes, and rejects query strings on the stream URL because Twilio `<Stream url>` does not support query parameters.
+- **HTTP webhook hardening** (`src/api/routes.py`): `_validate_twilio_request()` delegates to the shared helper; all five HTTP handlers continue to require signatures. Missing, forged, wrong-token, wrong-URL, and wrong-query signatures return HTTP 403 with TwiML.
+- **WebSocket authentication before accept** (`src/api/routes.py`, `src/telephony/media_stream.py`):
+  - Both `/telephony/media-stream` (legacy compatibility path) and `/telephony/media-stream/{stream_token}` reject invalid/missing signatures with WebSocket close code 1008 before `accept()` or media processing.
+  - The voice webhook now generates a per-call random `stream_token`, stores it in `CallRecord.metadata_json`, and emits the Twilio `<Stream>` URL as `wss://{PUBLIC_HOST}/telephony/media-stream/{stream_token}`. The token is one-time and tied to that call.
+  - Tokenized handshakes claim the token against an active `CallRecord` before accept; unknown, completed, already-claimed, or already-consumed tokens are rejected before accept.
+  - On `start`, `claim_authorized_stream_session()` requires a known active `CallRecord`, binds the exact `callSid`/`streamSid` once, records `stream_consumed`/`stream_sid` metadata, rejects duplicate active streams, duplicate calls, duplicate starts, and replayed/consumed stream IDs. Subsequent `media` and `stop` events must match the exact bound `streamSid` and call session; mismatches close with 1008 and clean up. Sessions are cleaned up on stop, disconnect, and errors. Transcript saving on disconnect was preserved.
+  - Voice TwiML passes `from` and `to` as `<Parameter>` custom parameters; session claims fall back to the stored `CallRecord` numbers if custom parameters are absent.
+- **Narrowed public-path exemptions** (`src/core/cf_access.py`): removed the broad `/telephony/` prefix. Only exact public telephony endpoints (`/telephony/voice`, `/telephony/transfer`, `/telephony/recording-status`, `/telephony/call-status`, `/telephony/stream-status`, `/telephony/media-stream`) bypass Cloudflare Access; other `/telephony/*` and exact `/telephony` paths require dashboard authentication. Existing `/webhooks/`, `/t/`, `/d/`, `/api/public/` and `/health` behavior is preserved.
+- **Production fail-closed startup** (`src/config.py`): in production, `validate_startup()` now exits with an error when `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, or `PUBLIC_HOST` is missing. Development still logs a warning and keeps telephony endpoints fail-closed in production only.
+- **AI disclosure and recording/transcription consent notice** (`src/api/routes.py`):
+  - Normal calls now state: PackieAI is an automated AI service; the call is recorded and transcribed (when `RECORD_CALLS=true`) or transcribed (when false) for quality and evidence purposes; and the caller should hang up now if they do not consent. Known-scam calls state that the service is automated AI, that the call is being recorded for evidence, and to hang up if they do not consent.
+  - `CallRecord.metadata_json` records `ai_disclosed=true` and `recording_consent_notice` (`continue_after_recording_notice`, `continue_after_transcription_notice`, or `hangup_if_no_consent` for known-scam calls).
+  - This is an explicit notice-and-continue model, not an affirmative keypress consent gate. See remaining blockers below.
+- **Inbound SMS/MMS audit outcome**: no inbound Twilio SMS/MMS implementation was added and no live messaging was enabled. Outbound Twilio SMS notifications and Photon inbound messaging remain unchanged.
+
+### 18.3 Requirement and regression-test mapping
+
+New test file `src/tests/test_rc3_1_twilio_security.py` (25 tests) covers:
+
+- Missing signatures on all five HTTP webhooks.
+- Invalid, forged, wrong-token, wrong-URL, and wrong-query signatures on all five HTTP webhooks.
+- Valid signed HTTP callbacks with AI/consent disclosure, per-call stream token in TwiML, and call metadata.
+- Cloudflare proxy/public URL reconstruction with `PUBLIC_HOST`, raw query strings, `X-Forwarded-Proto`/`Host`, `X-Forwarded-Host`, and `CF-Visitor`.
+- Missing production Twilio token -> HTTP and WebSocket fail closed; missing production credentials -> startup failure; complete production credentials -> startup succeeds.
+- Narrowed middleware exemptions: unknown `/telephony/*` paths require Cloudflare Access; exact public telephony endpoints still route and still require Twilio signatures.
+- Unauthorized WebSocket connections: missing/invalid signature, wrong URL, query-string URL, unknown call session, unknown stream token, media mismatch, and replay after stop.
+- Authorized media stream through the one-time call-token route (start, media, stop, transcript metadata cleanup) and the legacy plain route with documented trailing-slash signature.
+- Duplicate stream sessions (second stream for active call, duplicate start, replay after end) and session-hijack stream mismatch rejection.
+- Existing Photon integration: signed webhook succeeds, tampered signature fails, and Photon remains public when Cloudflare Access is enabled.
+
+Test results:
+
+- Supplemental test file alone: **25 passed**.
+- Focused existing regression set (`test_api`, `test_tts_and_telephony`, `test_security_and_audio`, `test_hardening`, `test_rc2_hardening`, `test_rc3_1_auth`, `test_settings`, `test_rc3_1_conversation`, `test_photon_memory`): **104 passed**.
+- Full suite (`src/tests`): **274 passed, 2 skipped**, exit 0 (up from 249 passed, 2 skipped before this supplement; the 2 skips are pre-existing optional tests).
+- All tests used synthetic tokens/keys and mocked or isolated local requests; no live Twilio, Cloudflare, Photon, or production calls were made.
+
+### 18.4 Commit
+
+- Supplemental implementation and tests: `54e9eec86c394dffd2d1291ce3f27588792839a7` (`Harden Twilio webhooks, Media Streams auth, and telephony startup checks`).
+- This handoff update is committed immediately after on the same branch. Verify final HEAD with `git log -1 --format=%H`.
+
+### 18.5 Remaining blockers and operational requirements before production activation
+
+1. **Production environment values (R510, managed separately):** set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER=+16282982802`, and `PUBLIC_HOST` before starting production. Startup now intentionally fails without them. Do not store or print these values in this repository.
+2. **Cloudflare Access policy parity:** no Cloudflare policies were changed in this work. The server-side exemption is narrowed to exact paths, but the Cloudflare Access bypass policy (if configured by path) must also be reviewed and narrowed from `/telephony/` to the exact voice webhook/status paths and the tokenized `wss://.../telephony/media-stream/*` path before activation. Confirm the Cloudflare proxy passes the `X-Twilio-Signature` header and WebSocket upgrade.
+3. **Twilio number configuration:** point the new number's voice webhook to `https://{PUBLIC_HOST}/telephony/voice`, status callbacks to the exact `/telephony/*-status` paths, and configure the TwiML `<Stream>` URL produced by the app (tokenized path, no query string). Verify the new number is separate from Photon's number and that no inbound SMS/MMS webhook is enabled yet.
+4. **Staging isolated-call verification:** no live call was placed. Before production activation, perform a controlled isolated test call on staging to confirm: Twilio signs the exact tokenized `wss://` URL, handshake passes, the stream starts once, status callbacks verify behind Cloudflare, and duplicate/replayed handshakes are rejected.
+5. **AI disclosure and consent legal review:** the implemented notice tells callers this is automated AI and that the call is recorded/transcribed, with instructions to hang up if they do not consent. Continuing is treated as implied consent; there is no keypress affirmative-consent gate. Legal/compliance review is required for applicable jurisdictions. Also verify live TwiML recording behavior: `<Connect><Stream>` precedes `<Record>` in the existing TwiML order, so confirm whether Twilio recording and recording-status callbacks actually occur as intended; if an affirmative consent gate or direct Twilio recording API is required, implement and stage-test it before activation.
+6. **Inbound SMS/MMS remains unimplemented:** do not enable live inbound SMS/MMS on `+16282982802`. A future phase needs a signed inbound Twilio messaging webhook, idempotent MessageSid handling, STOP/HELP opt-out compliance, MMS media authorization/size/type scanning and retention handling, and explicit separation from Photon's independent number and webhook.
+7. **Multi-worker and legacy-route note:** production is reported as single-worker. The per-process active stream map is supplemented by DB `stream_consumed` metadata and a bounded in-memory replay cache; if production moves to multiple workers, add an atomic DB/Redis claim for stream tokens and stream IDs. The legacy plain `/telephony/media-stream` route remains for compatibility and still requires a valid signature plus an active call and duplicate guards; after staging verification, consider removing it so production only accepts the tokenized stream path.
+8. **No live verification performed:** Twilio signatures, Cloudflare headers, WebSocket behavior, disclosure playback, recording callbacks, and Photon coexistence were verified with synthetic/mocked tests only. Production deployment and real Twilio/Cloudflare/Photon validation remain pending operator approval.
