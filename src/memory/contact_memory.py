@@ -288,11 +288,15 @@ def _add_fact(
 
 
 def _trim_facts(db: Session, contact: Contact) -> None:
+    """Preserve all facts by default. Only trim when an operator sets a positive hard cap."""
+    hard_cap = int(getattr(settings, "MEMORY_FACT_HARD_CAP", 0) or 0)
+    if hard_cap <= 0:
+        return
     rows = (
         db.query(MemoryFact).filter_by(contact_id=contact.id)
         .order_by(MemoryFact.updated_at.desc(), MemoryFact.id.desc()).all()
     )
-    keep = {id(r) for r in rows[: max(20, settings.MEMORY_MAX_FACTS)]}
+    keep = {id(r) for r in rows[:max(1, hard_cap)]}
     for r in rows:
         if id(r) not in keep:
             db.delete(r)
@@ -345,11 +349,13 @@ def _update_rolling_segments(db: Session, contact: Contact) -> list[MemorySummar
         ))
         existing_ends.add(end_id)
     db.flush()
-    keep = max(1, int(getattr(settings, "MEMORY_ROLLING_SEGMENTS", 8)))
-    all_segments = db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
-    for old in all_segments[:-keep]:
-        db.delete(old)
-    db.flush()
+    # Preserve rolling segments by default. Destructive capping is opt-in only.
+    segment_cap = int(getattr(settings, "MEMORY_SEGMENT_HARD_CAP", 0) or 0)
+    if segment_cap > 0:
+        all_segments = db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
+        for old in all_segments[:-max(1, segment_cap)]:
+            db.delete(old)
+        db.flush()
     return db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
 
 
