@@ -202,6 +202,28 @@ class PhotonClient:
         )
         return result if isinstance(result, dict) else {"raw": result}
 
+    async def send_typing(
+        self, space_id: str, sender_id: str, active: bool = True, idempotency_key: Optional[str] = None
+    ) -> dict:
+        """Start/refresh or stop a typing indicator (Photon 2.0 message content).
+
+        Official Beta schema: content={type:"typing", active:true|false}. Supported only on
+        documented channels; callers must gate by channel and handle 422 unsupported errors.
+        """
+        self._require_configured()
+        body = {
+            "spaceId": space_id,
+            "senderId": sender_id,
+            "content": {"type": "typing", "active": bool(active)},
+        }
+        result = await self._request(
+            "POST",
+            f"/v1/projects/{self.project_id}/messages",
+            json_body=body,
+            headers=self._headers(idempotency_key),
+        )
+        return result if isinstance(result, dict) else {"raw": result}
+
     async def upload_attachment(
         self, data: bytes, filename: str, content_type: str, metadata: Optional[dict] = None
     ) -> str:

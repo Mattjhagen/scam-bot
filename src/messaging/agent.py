@@ -1,11 +1,13 @@
 """Honeypot conversation agent for Photon message.received events (iMessage, WhatsApp, SMS...)."""
 
 import asyncio
+import hashlib
 import logging
 import os
 import random
 import re
 import secrets
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -129,10 +131,15 @@ FALLBACK_REPLIES = [
 ]
 
 MEDIA_REQUEST_RE = re.compile(
-    r"\b(send|take|show|share|picture|photo|snap|upload|write down|give me|email me)\b", re.IGNORECASE
+    r"\b(send|take|show|share|picture|photo|snap|upload|give me)\b", re.IGNORECASE
 )
 MEDIA_OBJECT_RE = re.compile(
-    r"\b(photo|picture|pic|selfie|image|screenshot|document|statement|bill|letter|passport|licen[cs]e|card|address|email)\b",
+    r"\b(photo|picture|pic|image|screenshot|document|statement|bill|letter|card)\b",
+    re.IGNORECASE,
+)
+# Never generate or send fabricated identity-verification images in live chats.
+IDENTITY_DOCUMENT_RE = re.compile(
+    r"\b(id\s*card|identity\s*(?:card|document|verification)|driver'?s?\s*licen[cs]e|passport|selfie|verify\s+your\s+identity)\b",
     re.IGNORECASE,
 )
 
@@ -232,19 +239,78 @@ def _conversation_history(db: Session, conversation: Conversation, exclude_messa
     return history[-14:]
 
 
+def attachments_authorized() -> bool:
+    """Live outbound attachments need both explicit intent and operator authorization.
+
+    Automated tests and isolated synthetic sessions may exercise fictional image scenarios.
+    """
+    if bool(getattr(settings, "LIVE_OUTBOUND_ATTACHMENTS_ENABLED", False)):
+        return True
+    return str(getattr(settings, "ENV", "")).lower() in ("testing", "test")
+
+
+def has_explicit_attachment_intent(inbound_text: str) -> bool:
+    """True only for a direct request for an image/document. Message count is never a trigger."""
+    text = inbound_text or ""
+    if not (MEDIA_REQUEST_RE.search(text) and MEDIA_OBJECT_RE.search(text)):
+        return False
+    if IDENTITY_DOCUMENT_RE.search(text):
+        return False
+    return True
+
+
 def tracker_due(db: Session, conversation: Conversation, inbound_text: str) -> bool:
-    """Decide if this turn should carry a tracked evidence link."""
+    """Decide if this turn should carry a tracked evidence link.
+
+    Unsolicited images are disabled by default. A message-count threshold never triggers a photo.
+    """
+    if settings.MAX_TRACKERS_PER_CONVERSATION <= 0:
+        return False
+    if not attachments_authorized():
+        return False
     links = db.query(TrackedLink).filter_by(conversation_id=conversation.id).all()
     if len(links) >= settings.MAX_TRACKERS_PER_CONVERSATION:
         return False
-    text = inbound_text or ""
-    if MEDIA_REQUEST_RE.search(text) and MEDIA_OBJECT_RE.search(text):
-        return True
-    thresholds = [4, 8]
-    next_index = len(links)
-    if next_index < len(thresholds) and (conversation.message_count or 0) >= thresholds[next_index]:
-        return True
-    return False
+    return has_explicit_attachment_intent(inbound_text)
+
+
+def _typing_supported(conversation: Conversation) -> bool:
+    if not bool(getattr(settings, "PHOTON_TYPING_INDICATORS_ENABLED", False)):
+        return False
+    if not getattr(photon_client, "configured", False) or not hasattr(photon_client, "send_typing"):
+        return False
+    channels = {c.strip().lower() for c in str(getattr(settings, "PHOTON_TYPING_CHANNELS", "") or "").split(",") if c.strip()}
+    return (conversation.channel or "").lower() in channels
+
+
+async def _send_typing_safe(conversation: Conversation, active: bool) -> None:
+    try:
+        await asyncio.wait_for(
+            photon_client.send_typing(
+                space_id=conversation.space_id,
+                sender_id=conversation.agent_id or "",
+                active=active,
+            ),
+            timeout=max(0.1, float(getattr(settings, "PHOTON_TYPING_TIMEOUT_SECONDS", 5))),
+        )
+    except Exception as exc:
+        logger.debug("[HONEYPOT] Typing indicator %s failed: %s", "start" if active else "stop", type(exc).__name__)
+
+
+@asynccontextmanager
+async def _typing_indicator(conversation: Conversation):
+    """Start typing only for supported channels; always stop on success, error, timeout or cancel."""
+    if not _typing_supported(conversation):
+        yield
+        return
+    await _send_typing_safe(conversation, True)
+    try:
+        yield
+    finally:
+        try:
+            await asyncio.shield(_send_typing_safe(conversation, False))
+        except Exception:
+            pass
 
 
 def create_tracked_link(db: Session, conversation: Conversation, label: str = "photo request", kind: str = "photo") -> TrackedLink:
@@ -517,6 +583,30 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
                 logger.info("[HONEYPOT] Skipping duplicate delivery for %s", mask_phone(peer_handle))
                 return conversation.id
 
+    # Durable duplicate claim for identical text inside the duplicate window. This is atomic
+    # across workers and covers provider retries that use a new message/event id.
+    if inbound_text and content_type == "text" and settings.HONEYPOT_DUPLICATE_WINDOW_SECONDS > 0:
+        window = max(1, int(settings.HONEYPOT_DUPLICATE_WINDOW_SECONDS))
+        bucket = int(now.timestamp() // window)
+        normalized = " ".join(inbound_text.lower().split())
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
+        text_claim = f"textdup:{conversation.id}:{digest}:{bucket}"
+        try:
+            db.add(ProcessedMessage(
+                channel=platform, project_id=project_id, external_id=text_claim,
+                conversation_id=conversation.id,
+            ))
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            existing_conv = None
+            for candidate in db.query(Conversation).filter_by(channel=platform, space_id=space_id).order_by(Conversation.id.asc()).all():
+                if contact_memory.recorded_project(candidate.metadata_json) == project_id:
+                    existing_conv = candidate
+                    break
+            logger.info("[HONEYPOT] Skipping duplicate text delivery for %s", mask_phone(peer_handle))
+            return existing_conv.id if existing_conv is not None else None
+
     if is_new:
         intel.register_contact(db, conversation)
 
@@ -558,6 +648,19 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
                 .first()
             )
             return existing.conversation_id if existing else conversation.id
+
+    # Durable outbound-response claim: one reply per inbound message, even across retries/workers.
+    response_key = f"response:{inbound_message.id}"
+    try:
+        db.add(ProcessedMessage(
+            channel=platform, project_id=project_id, external_id=response_key,
+            conversation_id=conversation.id, message_id=inbound_message.id,
+        ))
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        logger.info("[HONEYPOT] Response already claimed for inbound message %s", inbound_message.id)
+        return conversation.id
 
     # Honeypot Distribution Center: reliable campaign attribution (dedicated number or reference code).
     if contact is not None:
@@ -650,9 +753,10 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             reply_text = FALLBACK_REPLIES[0]
         else:
             conversation.persona_key = persona.key
-            reply_text = await _generate_validated_reply(
-                db, conversation, persona, inbound_text, inbound_message.id, contact, memory_context,
-            )
+            async with _typing_indicator(conversation):
+                reply_text = await _generate_validated_reply(
+                    db, conversation, persona, inbound_text, inbound_message.id, contact, memory_context,
+                )
             if tracker_due(db, conversation, inbound_text):
                 photo_label = f"IMG_{2100 + (conversation.id * 37 + (conversation.message_count or 0)) % 800}.jpg"
                 link = create_tracked_link(db, conversation, label=photo_label)
@@ -669,6 +773,18 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
                     reply_text = f"{reply_text.rstrip()} {TRACKER_SENTENCE.format(url=intel.build_tracked_url(link.token))}"
                 logger.info("[HONEYPOT] Prepared photo %s for conversation %s", photo_label, conversation.id)
 
+    # Do not send a stale reply if another worker already stored a newer inbound message.
+    latest_inbound = (
+        db.query(ConversationMessage.id)
+        .filter_by(conversation_id=conversation.id, direction="inbound")
+        .order_by(ConversationMessage.id.desc())
+        .first()
+    )
+    if latest_inbound and latest_inbound[0] > inbound_message.id:
+        logger.info("[HONEYPOT] Skipping stale reply for inbound %s; newer inbound exists", inbound_message.id)
+        db.commit()
+        return conversation.id
+
     delay = compute_reply_delay(reply_text)
     if delay > 0:
         logger.info("[HONEYPOT] Waiting %.1fs before replying to %s", delay, mask_phone(peer_handle))
@@ -676,6 +792,9 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
 
     sent = await _send_reply(conversation, reply_text, message_id or f"msg{inbound_message.id}")
     if sent is not None or not photon_client.configured:
+        reply_type = "trusted" if conversation.mode == "trusted" else (
+            "fallback" if response_validator.is_fallback_text(reply_text) else "model"
+        )
         outbound = ConversationMessage(
             conversation_id=conversation.id,
             direction="outbound",
@@ -683,7 +802,10 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             text=reply_text,
             content_type="text",
             external_id=(sent or {}).get("id") if isinstance(sent, dict) else None,
-            meta={"persona": conversation.persona_key, "mode": conversation.mode, "sent": sent is not None},
+            meta={
+                "persona": conversation.persona_key, "mode": conversation.mode, "sent": sent is not None,
+                "inbound_message_id": inbound_message.id, "response_key": response_key, "reply_type": reply_type,
+            },
             created_at=datetime.now(timezone.utc),
         )
         db.add(outbound)
@@ -724,7 +846,9 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
                 external_id=(photo_sent or {}).get("id") if isinstance(photo_sent, dict) else None,
                 meta={"persona": conversation.persona_key, "mode": conversation.mode,
                       "native_attachment_id": attachment_id, "filename": photo_label,
-                      "sent": photo_sent is not None},
+                      "sent": photo_sent is not None, "attachment_intent": True,
+                      "operator_authorized": bool(settings.LIVE_OUTBOUND_ATTACHMENTS_ENABLED),
+                      "inbound_message_id": inbound_message.id},
                 created_at=datetime.now(timezone.utc),
             )
             db.add(outbound_photo)

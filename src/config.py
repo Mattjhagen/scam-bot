@@ -130,6 +130,10 @@ class _Settings:
         self.MEMORY_RECENT_MESSAGES = int(os.getenv("MEMORY_RECENT_MESSAGES", "12"))
         self.MEMORY_HISTORY_SCAN = int(os.getenv("MEMORY_HISTORY_SCAN", "400"))
         self.MEMORY_MAX_FACTS = int(os.getenv("MEMORY_MAX_FACTS", "80"))
+        # 0 keeps all facts; set a positive hard cap only if the operator accepts destructive trimming.
+        self.MEMORY_FACT_HARD_CAP = int(os.getenv("MEMORY_FACT_HARD_CAP", "0"))
+        # 0 keeps all rolling summary segments; positive values opt into destructive capping.
+        self.MEMORY_SEGMENT_HARD_CAP = int(os.getenv("MEMORY_SEGMENT_HARD_CAP", "0"))
         self.MEMORY_SUMMARY_ITEMS = int(os.getenv("MEMORY_SUMMARY_ITEMS", "8"))
         self.MEMORY_SEGMENT_MESSAGES = int(os.getenv("MEMORY_SEGMENT_MESSAGES", "20"))
         self.MEMORY_ROLLING_SEGMENTS = int(os.getenv("MEMORY_ROLLING_SEGMENTS", "8"))
@@ -141,6 +145,15 @@ class _Settings:
         # Image delivery: auto = native Photon attachment when the client supports it,
         # link = tracked link text, native = native attachment only.
         self.PHOTON_IMAGE_DELIVERY = os.getenv("PHOTON_IMAGE_DELIVERY", "auto").strip().lower()
+        # Unsolicited outbound images are disabled by default. Live outbound attachments
+        # also require explicit attachment intent and this operator switch.
+        self.LIVE_OUTBOUND_ATTACHMENTS_ENABLED = os.getenv("LIVE_OUTBOUND_ATTACHMENTS_ENABLED", "false").lower() == "true"
+        # Optional Photon typing indicator (Beta supports content.type="typing" on some channels).
+        self.PHOTON_TYPING_INDICATORS_ENABLED = os.getenv("PHOTON_TYPING_INDICATORS_ENABLED", "false").lower() == "true"
+        # Documented Photon typing channels only: iMessage and Telegram. SMS/email/WhatsApp
+        # Business are not documented as supporting typing indicators.
+        self.PHOTON_TYPING_CHANNELS = os.getenv("PHOTON_TYPING_CHANNELS", "imessage,telegram").strip().lower()
+        self.PHOTON_TYPING_TIMEOUT_SECONDS = float(os.getenv("PHOTON_TYPING_TIMEOUT_SECONDS", "5"))
         self.LOG_MASK_PHONE_NUMBERS = os.getenv("LOG_MASK_PHONE_NUMBERS", "true").lower() == "true"
 
         # Cloudflare Access (email one-time code gate for the dashboard / API)
