@@ -4,6 +4,11 @@ Date: 2026-12-28
 Branch: `development/packieai-rc4` (local only; not pushed, merged or deployed)
 Base HEAD: `589c040eee1d3287de2f33d440c36a900ed28737`
 
+> **Follow-up 2026-12-28:** the isolated RC4 integration and deployment-readiness
+> review is appended in section 8. Local follow-up commits after the baseline
+> `3c73a8b88b4d066c54c1bc6d1968e0dab5be7fc8` were not pushed;
+> `origin/development/packieai-rc4` remained at `3c73a8b88b4d066c54c1bc6d1968e0dab5be7fc8`.
+
 Commits on this branch after `589c040`:
 
 - `1bcf137d625d3d4e75f88f3c9d9dd65ea2d82174` - verification handling and protected operator access
@@ -322,3 +327,251 @@ database observations in the synthetic browser session.
 - **Coverage limits:** no live Photon, live push, real-device, screenshot, production
   migration or multi-process worker test was run. Browser checks used the synthetic
   preview harness and mocked identity; the temporary harness was removed.
+
+## 8. Follow-up - isolated integration and deployment-readiness review (2026-12-28)
+
+This follow-up used only synthetic contacts, messages, verification codes, test
+credentials and mocked providers. No production service, live database, live Photon,
+live OpenAI/Groq/Ollama, live Modal, live Web Push or real device was contacted. No
+push, merge, deploy or production change was made; no real messages or secrets are
+included in this handoff.
+
+### 8.1 Verified repository state
+
+- Branch: `development/packieai-rc4`; origin: `https://github.com/Mattjhagen/scam-bot.git`.
+- Pre-work HEAD: `3c73a8b88b4d066c54c1bc6d1968e0dab5be7fc8`; remote branch was the same
+  commit at the start of the work. Working tree was clean.
+- Local RC4 history verified: `1bcf137`, `189c06f`, `5d7a7dc`, `344012b`, `3c73a8b`.
+- Follow-up changes are local commits after `3c73a8b` (code/env fix, integration smoke
+test, verification-test fix, handoff); see `git log --oneline 3c73a8b..HEAD`. They
+were not pushed. The working tree was clean after the handoff commit.
+
+### 8.2 Isolated environment and application run
+
+All local test data and temporary artifacts were kept in the gitignored directory
+`scam-bot-rc2/data/rc4_integration_test/`. The Python runtime was
+`../scam-bot/.venv/bin/python`. Tests ran with `ENV=testing`, an isolated SQLite
+`DATABASE_URL`, `API_KEY=test-api-key`, a synthetic `SETTINGS_SECRET_KEY` of 40
+characters, and recording/evidence/export/attachment/report/backup directories
+redirected into that folder. No live provider flags or live credentials were set.
+
+Application startup check (synthetic API key/webhook secret, worker loops disabled):
+
+```bash
+cd /workspace/chats/b81734d163f872217f9b89a3/scam-bot-rc2
+ISO="$PWD/data/rc4_integration_test"
+env ENV=testing DATABASE_URL="sqlite:///$ISO/app.db" API_KEY="synthetic-api-key" \
+  SETTINGS_SECRET_KEY="$(printf 's%.0s' {1..40})" \
+  RECORDING_DIR="$ISO/recordings" EVIDENCE_DIR="$ISO/evidence" EXPORT_DIR="$ISO/exports" \
+  ATTACHMENT_DIR="$ISO/attachments" REPORT_DIR="$ISO/reports" BACKUP_DIR="$ISO/backups" \
+  PHOTON_WEBHOOK_SECRET="<local-synthetic-webhook-secret>" \
+  PUSH_NOTIFICATIONS_ENABLED=false OUTBOX_WORKER_ENABLED=false \
+  AI_GENERATION_WORKER_ENABLED=false FOLLOWUP_WORKER_ENABLED=false \
+  PUSH_WORKER_ENABLED=false GEOIP_ENABLED=false \
+  ../scam-bot/.venv/bin/python -m uvicorn src.main:app --host 127.0.0.1 --port 8011
+```
+
+Observed: `GET /health` returned 200 with `status=healthy`, `service=PackieAI`,
+`version=1.0.0`, `database=ok`; `/dashboard/` returned 200; authenticated
+`/api/notifications`, `/api/ai/providers` and `/api/conversations` returned 200.
+Startup logged `Worker leader lease acquired: True`, seeds 12 entries and 5 personas,
+and zero recovery counts. The server was stopped afterwards.
+
+### 8.3 RC3-to-RC4 upgrade and rollback
+
+Representative RC3 baseline: local `data/rc31_ui.db` (copied, never used in place).
+It had 43 tables, no `alembic_version`, 0 users and 0 retention-policy rows, and 4
+existing synthetic security-event rows. No message content was read or printed.
+Synthetic rows were seeded into the copy (one user, one marked security event, one
+retention policy) before testing.
+
+Repeatable isolated check:
+
+```bash
+cd /workspace/chats/b81734d163f872217f9b89a3/scam-bot-rc2
+../scam-bot/.venv/bin/python data/rc4_integration_test/rc3_upgrade_rollback_check.py
+```
+
+Observed (`RC3_CHECK_EXIT:0`):
+
+- Before: **43 tables**, no `alembic_version`, synthetic rows present.
+- After current `init_db()`: **55 tables** (43 RC3 + 8 RC4 + 1 hardening + 3
+  verification); new tables: `outbox_messages`, `ai_generation_jobs`,
+  `ai_provider_states`, `conversation_memory_facts`, `conversation_scheduled_actions`,
+  `push_subscriptions`, `notification_settings`, `operator_alerts`, `runtime_leases`,
+  `verification_messages`, `verification_message_owners`, `verification_access_logs`.
+- All 43 RC3 tables kept their exact column lists; seeded rows remained intact; still
+  no `alembic_version`. `init_db()` compatibility report: `{"upgraded": [], "notes": []}`;
+  a second `ensure_schema_compatibility()` returned `upgraded: []`.
+- Rollback A (restore pre-upgrade backup copy): **43 tables**, columns unchanged,
+  synthetic rows intact, no `alembic_version`.
+- Rollback B (archived RC3 code `7056b1a682191bc80edf0f25bb8634844c2fb8ed` running
+  its `init_db()` on a copy of the upgraded database): `RC3_INIT_DB_OK`; the database
+  stayed at **55 tables** with synthetic rows intact. Old code ignores additive tables,
+  so code rollback does not require dropping them.
+- Limitations: this is an empty local RC3 UI baseline, not a production backup. A real
+  deployment needs an approved backup copy and restore drill, key escrow for
+  `SETTINGS_SECRET_KEY`, and schema preflight. `create_all()` adds missing tables but
+  cannot repair arbitrary column drift on existing tables; do not drop RC4 tables during
+  code rollback (that deletes subscriptions, alerts, jobs and outbox history).
+- Alembic: the repo has an old scaffold and only revision `0c9487f0df41`
+  (`alembic/versions/0c9487f0df41_initial_schema.py`, dated 2026-10-15), not an
+  RC3-to-RC4 migration chain. Startup does not invoke Alembic and creates no
+  `alembic_version` table. The current upgrade path is startup `create_all()` plus
+  `ensure_schema_compatibility()`.
+
+### 8.4 Combined feature exercise
+
+Added `src/tests/test_rc4_integration_smoke.py` (4 synthetic tests):
+
+1. **Combined Inbox/outbox/verification/notifications/memory flow.** AI inbound webhook
+   creates a reply, submitted outbox row and submitted generation job; a synthetic
+   Photon delivery event moves it to `delivered`. Switching to manual mode makes a
+   later inbound message skip AI generation and outbound send. A manual composer
+   message is accepted as submitted/accepted-not-delivered and becomes delivered after
+   its delivery event. Memory facts (synthetic name and interests) are stored and the
+   next AI prompt includes facts from both before and during manual mode. A synthetic
+   verification message creates no AI job, outbox row, contact/memory or reply; list
+   hides the code, reveal returns it to the authorized operator, and dispatched push
+   payloads contain no code, handle or sample text. Quiet-hours settings, silence set
+   and clear, notification status, subscription privacy and test alert all pass.
+2. **Modal provider path.** With all five Modal settings set to synthetic values and
+   only `ModalAdapter` mocked with `httpx.MockTransport`, the webhook follows a 303
+   continuation as POST then GET, sends all three required headers, records a submitted
+   `modal` job, writes one outbox row and returns health without credentials or a live
+   probe.
+3. **Operator-review alert.** `set_operator_review()` records one owner-scoped
+   `needs_human_review` alert with the job project ID and creates no outbox row.
+4. **`.env.example` regression check.** No literal `\n` escape text remains;
+   `PUSH_CLAIM_SECONDS`, `VERIFICATION_CODE_RETENTION_SECONDS`, Modal fields and
+   `SETTINGS_SECRET_KEY` are documented.
+
+Focused run:
+
+```bash
+cd /workspace/chats/b81734d163f872217f9b89a3/scam-bot-rc2
+ISO="$PWD/data/rc4_integration_test"
+ENV=testing DATABASE_URL="sqlite:///$ISO/pytest_verify.db" API_KEY=test-api-key \
+  SETTINGS_SECRET_KEY="$(printf 's%.0s' {1..40})" \
+  RECORDING_DIR="$ISO/recordings" EVIDENCE_DIR="$ISO/evidence" EXPORT_DIR="$ISO/exports" \
+  ATTACHMENT_DIR="$ISO/attachments" REPORT_DIR="$ISO/reports" BACKUP_DIR="$ISO/backups" \
+  ../scam-bot/.venv/bin/python -m pytest src/tests/test_rc4_verification_messages.py \
+  src/tests/test_rc4_integration_smoke.py -q -rs --tb=short --disable-warnings
+# 43 passed, 1 warning in 6.25s
+```
+
+Full suite:
+
+```bash
+cd /workspace/chats/b81734d163f872217f9b89a3/scam-bot-rc2
+ISO="$PWD/data/rc4_integration_test"
+ENV=testing DATABASE_URL="sqlite:///$ISO/pytest_full3.db" API_KEY=test-api-key \
+  SETTINGS_SECRET_KEY="$(printf 's%.0s' {1..40})" \
+  RECORDING_DIR="$ISO/recordings" EVIDENCE_DIR="$ISO/evidence" EXPORT_DIR="$ISO/exports" \
+  ATTACHMENT_DIR="$ISO/attachments" REPORT_DIR="$ISO/reports" BACKUP_DIR="$ISO/backups" \
+  ../scam-bot/.venv/bin/python -m pytest -q -rs --tb=short --disable-warnings
+# 437 passed, 3 skipped, 3 warnings in 60.94s; PYTEST_EXIT:0
+```
+
+Skips are the two opt-in live Groq tests (no live key/flag) and the opt-in live Modal
+endpoint test (`AI_MODAL_LIVE_TEST` not set); no live provider was called.
+
+#### Gaps found and fixed in this follow-up
+
+- **`.env.example` malformed line 141.** Real newlines had been replaced by literal
+  `\n` text, merging `PUSH_CLAIM_SECONDS=120`, the retention comment and
+  `VERIFICATION_CODE_RETENTION_SECONDS=300` into one 235-character value. Fixed to
+  separate lines; covered by the regression check above.
+- **Missing operator-review alerts.** `set_operator_review()`, startup review recovery
+  and the budget-alert path used `job.project_id`, but `AIGenerationJob` has no such
+  attribute/column; the exception was swallowed. Fixed with
+  `provider_manager._job_project_id(job)` reading the project ID already stored in job
+  metadata. Regression test and production-style check now observe the alert row.
+- **Flaky 3-digit verification test.** The full suite found `123` matching random
+  UUID/ciphertext text inside serialized blobs. The test now checks structured text
+  fields for short numeric codes and full blobs for codes of 4+ characters; this is a
+test-assertion correction, not a product redaction change.
+
+No other functional gaps appeared in the combined flow: AI/manual handoff, manual
+composer, outbox status, delivery events, verification blocking/reveal, notification
+controls, memory continuity and the Modal mocked path all passed together.
+
+### 8.5 Modal provider wiring and remaining configuration
+
+The code is wired to use Modal for reply generation:
+
+- `modal_client.modal_any_config()` is true when any of `AI_MODAL_BASE_URL`,
+  `AI_MODAL_MODEL`, `AI_MODAL_VLLM_API_KEY`, `AI_MODAL_PROXY_TOKEN_ID`,
+  `AI_MODAL_PROXY_TOKEN_SECRET` is set. `provider_for_new_job()` returns `modal` when
+  any is set, else `legacy` only when `AI_LEGACY_GENERATION_ENABLED` is true; otherwise
+  it returns `modal` and fails closed. All five values are required for a usable call.
+- With no Modal configuration, `ENV=testing/test/development` keeps the legacy helper
+  path. In production, no Modal configuration creates a `modal` job that ends in
+  `operator_review` with `modal_not_configured`; no legacy generation, Photon send or
+  outbox row occurs (verified with a synthetic production-mode webhook). A partial
+  configuration also fails closed as misconfigured.
+- Complete configuration sends `Authorization`, `Modal-Key` and `Modal-Secret` to the
+  HTTPS OpenAI-compatible endpoint, follows 303 only as a bounded GET continuation,
+  and uses retry/circuit/budget logic. Health is local-state only: `live_probe=false`.
+- Production-style synthetic check result: webhook 200; legacy generator calls 0;
+  Photon sends 0; job `('modal', 'operator_review', 'modal_not_configured')`; outbox 0;
+  a project-scoped review alert was recorded (push status `suppressed` because push was
+disabled in that isolated run); Modal health `status=not_configured`, `configured=false`,
+  `usable=false`; no synthetic API key/secret appeared in the health response.
+
+Remaining Modal work before live use:
+
+1. Obtain the real endpoint URL and model name from Addendum 9 (not present in this
+   checkout; none was hardcoded) and set `AI_MODAL_BASE_URL` and `AI_MODAL_MODEL`.
+2. Set the three credentials only in server-side secrets/env: `AI_MODAL_VLLM_API_KEY`,
+   `AI_MODAL_PROXY_TOKEN_ID`, `AI_MODAL_PROXY_TOKEN_SECRET`. Leave them blank in `.env.example`.
+3. Confirm externally that the Modal deployment keeps `min_containers=0`; no Modal
+   deployment file is present in this repo and health checks never wake a GPU.
+4. Run the opt-in live smoke only after separate approval with
+   `AI_MODAL_LIVE_TEST=1` and real server-side configuration; verify a real 303
+   continuation, cold-start/deadline behavior, real usage/billing and a non-secret log
+   check. This was not run here.
+5. Groq and Ollama fallbacks remain disabled/unapproved and were not tested live.
+
+### 8.6 Single-worker restriction and deployment blockers
+
+Confirmed in code and handoffs: background workers check the `worker_leader` lease in
+`runtime_leases`; conversation locks, outbox claims and generation handoff use database
+leases. Tests exercise independent connections/threads, **not separate OS processes or
+replicas**. SQLite has one writer, and the leader guard cannot detect a process that is
+paused, partitioned from the database or running old code. **Multi-worker deployment
+remains unsupported/blocked; keep exactly one worker/leader.**
+
+Prioritized blockers and next steps:
+
+1. **P0 - Complete Modal configuration and approve live verification.** Without the
+   endpoint/model and three credentials, production holds every AI reply for operator
+   review. Do not enable automatic replies until the opt-in live smoke and a synthetic
+   canary pass against the real deployment.
+2. **P0 - Keep single-worker deployment / decide scaling path.** Do not deploy multiple
+   app workers or replicas on SQLite. If >1 worker is needed, first run a separate
+   multi-process deployment test or migrate database/locking to a supported multi-writer
+   engine and re-verify idempotency and leases.
+3. **P0 - Approve backup, restore and schema-runbook for the real database.** Existing
+   tests and the isolated check cover an empty local RC3 baseline only. Before deploy:
+   take a verified backup of the approved RC3 database, test restore, verify 43 RC3
+   tables/columns, preflight drift, and store `SETTINGS_SECRET_KEY` with the backup.
+   The Alembic scaffold has no RC4 migration chain; either add a reviewed migration/
+   baseline-stamp plan or document and rehearse the existing startup additive upgrade.
+4. **P0 - Real-device/live-provider checks remain unverified.** No live Photon, Modal,
+   Groq/Ollama, Web Push, Cloudflare Access, HTTPS or real iPhone/Android test was run.
+   Push `sent` means service acceptance, not device display. Use the existing mobile
+   push checklist separately after deploy approval.
+5. **P1 - Verify production environment documentation and startup checks.** Confirm
+   production values for Twilio, `PUBLIC_HOST`, `OPENAI_API_KEY`, `API_KEY`,
+   `SETTINGS_SECRET_KEY`, `PHOTON_WEBHOOK_SECRET`, VAPID keys/subject and Cloudflare
+   Access. `.env.example` is now syntactically clean. Startup errors/warnings must be
+   reviewed in the deploy log without printing secrets.
+6. **P1 - Confirm operational limits with the operator.** API-key callers share one
+   owner; per-operator isolation needs verified Cloudflare Access. There are no
+   per-project operator roles, no alert purge policy, and key changes make existing
+   encrypted subscriptions/codes/AI keys unreadable until the old key is restored.
+   Document recovery/rotation with the database backup.
+7. **P2 - Verification-message follow-ups.** The classifier remains heuristic and
+   English-centric; provider-filtered OTP metadata is not ingested; retention cleanup
+   keeps redacted metadata/audit rows. These are documented limits, not new regressions.

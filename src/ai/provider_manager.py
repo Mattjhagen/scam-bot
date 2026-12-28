@@ -105,6 +105,11 @@ def _meta(job: AIGenerationJob) -> dict:
     return dict(job.metadata_json or {})
 
 
+def _job_project_id(job: AIGenerationJob) -> str:
+    """Project scope stored in job metadata; jobs have no project_id column."""
+    return str((job.metadata_json or {}).get("project_id") or "").strip()[:120]
+
+
 def _set_meta(job: AIGenerationJob, **updates) -> None:
     meta = _meta(job)
     meta.update(updates)
@@ -279,7 +284,7 @@ def set_operator_review(
         from ..notifications import push as notifications_push
         notifications_push.record_event(
             db, "needs_human_review",
-            conversation_id=job.conversation_id, project_id=job.project_id,
+            conversation_id=job.conversation_id, project_id=_job_project_id(job),
             dedupe_key=f"review:{job.job_id}", source="generation_job",
         )
         db.commit()
@@ -359,7 +364,7 @@ def recover_generation_jobs() -> dict:
                     from ..notifications import push as notifications_push
                     notifications_push.record_event(
                         db, "needs_human_review",
-                        conversation_id=job.conversation_id, project_id=job.project_id,
+                        conversation_id=job.conversation_id, project_id=_job_project_id(job),
                         dedupe_key=f"review:{job.job_id}", source="generation_recovery",
                     )
                 except Exception:
@@ -700,9 +705,10 @@ async def generate_with_provider(db: Session, job_id: str, messages: list, *, ma
             job = _fresh(db, job_id)
             try:
                 from ..notifications import push as notifications_push
+                event_project = _job_project_id(job)
                 notifications_push.record_event(
-                    db, "budget_alert", project_id=job.project_id,
-                    dedupe_key=f"budget:{job.project_id}:{_utcnow().strftime('%Y%m%d%H')}", source="provider_manager",
+                    db, "budget_alert", project_id=event_project,
+                    dedupe_key=f"budget:{event_project}:{_utcnow().strftime('%Y%m%d%H')}", source="provider_manager",
                 )
                 db.commit()
             except Exception:
