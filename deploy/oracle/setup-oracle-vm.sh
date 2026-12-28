@@ -57,7 +57,7 @@ else
   if ! grep -q 'iptables-restore' /etc/rc.local 2>/dev/null; then
     cat > /etc/rc.local <<'EOF'
 #!/bin/sh -e
-# Re-open ScamBot web ports after reboot (Oracle Ubuntu image default rules).
+# Re-open PackieAI web ports after reboot (Oracle Ubuntu image default rules).
 for PORT in 80 443; do
   iptables -C INPUT -p tcp --dport $PORT -m state --state NEW -j ACCEPT 2>/dev/null || \
     iptables -I INPUT 6 -m state --state NEW -p tcp --dport $PORT -j ACCEPT || \
@@ -70,7 +70,7 @@ EOF
   fi
 fi
 
-echo "==> Cloning ScamBot to /opt/scambot (if missing)"
+echo "==> Cloning PackieAI to /opt/scambot (if missing)"
 if [ ! -d /opt/scambot/.git ]; then
   git clone https://github.com/Mattjhagen/scam-bot.git /opt/scambot
 fi

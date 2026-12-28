@@ -1,4 +1,4 @@
-# PackieAI / ScamBot: free stack and path to revenue
+# PackieAI: free stack and path to revenue
 
 Last reviewed: December 2026. Free-tier limits change often, so re-check before you depend on them.
 

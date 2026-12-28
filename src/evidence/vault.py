@@ -148,13 +148,20 @@ def add_evidence(
 def record_message_evidence(db: Session, conversation: Conversation, message: ConversationMessage) -> EvidenceItem:
     """Preserve one conversation message as evidence (fail-soft helper)."""
     inbound = message.direction == "inbound"
+    content_text = message.text or ""
+    try:
+        # Verification codes must not be preserved in evidence text either.
+        from ..messaging.verification import redact_free_text
+        content_text = redact_free_text(content_text)
+    except Exception:
+        pass
     return add_evidence(
         db,
         evidence_type="text_message",
         source="photon" if conversation.channel != "call" else "twilio",
         channel=conversation.channel,
         conversation_id=conversation.id,
-        content_text=message.text or "",
+        content_text=content_text,
         original_timestamp=message.created_at,
         provider_message_id=message.external_id,
         phone=conversation.peer_handle if str(conversation.peer_handle or "").startswith("+") else None,

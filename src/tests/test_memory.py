@@ -79,20 +79,30 @@ def _contact_for(db, handle, platform="imessage"):
 
 # TEST 1 - CONTACT ISOLATION
 def test_contact_isolation(client):
+    # "Zebediah Quillfeather" is a unique sentinel. Do not use a common name such as
+    # "Frank": the synthetic persona identity (fake_identity.py) can also contain
+    # "Frank Dolan" in the prompt for contact B, which made this test flaky.
     handle_a, handle_b = _handle(), _handle()
-    _send(client, handle_a, "I live in Ohio and I am a retired teacher. My late husband was Frank.", "That sounds nice, dear.")
+    _send(client, handle_a, "I live in Ohio and I am a retired teacher. My late husband was Zebediah Quillfeather.", "That sounds nice, dear.")
     fake_b, mock_b = _send(client, handle_b, "Hello there", "Oh, hello? Who is this please?")
     prompt_b = mock_b.await_args.args[1]
     history_b = mock_b.await_args.args[2]
-    assert "Frank" not in prompt_b and "Ohio" not in prompt_b and "teacher" not in prompt_b.lower()
-    assert not any("Frank" in str(h.get("content")) for h in history_b)
+    assert "Zebediah" not in prompt_b and "Ohio" not in prompt_b and "teacher" not in prompt_b.lower()
+    assert "That sounds nice, dear" not in prompt_b
+    assert not any("Zebediah" in str(h.get("content")) for h in history_b)
     assert "new contact" in prompt_b.lower()
+    # The memory block in B's prompt must contain no facts from A.
+    assert "CONVERSATION MEMORY" in prompt_b
+    memory_block_b = prompt_b.split("CONVERSATION MEMORY", 1)[1]
+    for leaked in ("Zebediah", "Quillfeather", "Ohio", "retired teacher", "That sounds nice"):
+        assert leaked.lower() not in memory_block_b.lower()
 
     # Contact A returns: A's prompt has A's memory and not B's messages
     _, mock_a2 = _send(client, handle_a, "Do you remember where I live?", "You told me Ohio, dear.")
     prompt_a2 = mock_a2.await_args.args[1]
-    assert "Ohio" in prompt_a2 and "Frank" in prompt_a2
+    assert "Ohio" in prompt_a2 and "Zebediah" in prompt_a2
     assert "Hello there" not in prompt_a2
+    assert "Oh, hello? Who is this" not in prompt_a2
 
     db = SessionLocal()
     try:
@@ -101,9 +111,58 @@ def test_contact_isolation(client):
         facts_a = [f.fact for f in db.query(MemoryFact).filter_by(contact_id=a.id).all()]
         facts_b = [f.fact for f in db.query(MemoryFact).filter_by(contact_id=b.id).all()]
         assert any("Ohio" in f for f in facts_a)
-        assert not any("Ohio" in f for f in facts_b)
+        assert any("Zebediah" in f for f in facts_a)
+        assert not any("Ohio" in f or "Zebediah" in f or "teacher" in f.lower() for f in facts_b)
+
+        # Separate summaries and short-term memory.
+        mem_a = contact_memory.get_memory(db, a)
+        mem_b = contact_memory.get_memory(db, b)
+        assert "Ohio" in (mem_a.long_term_summary or "") and "Zebediah" in (mem_a.long_term_summary or "")
+        assert "Ohio" not in (mem_b.long_term_summary or "") and "Zebediah" not in (mem_b.long_term_summary or "")
+        assert "That sounds nice" not in (mem_b.long_term_summary or "")
+        assert "Oh, hello? Who is this" not in (mem_a.long_term_summary or "")
+        short_b_text = " ".join(m.get("text", "") for m in (mem_b.short_term_context or {}).get("recent_messages", []))
+        assert "Hello there" in short_b_text and "Zebediah" not in short_b_text and "Ohio" not in short_b_text
+        short_a_text = " ".join(m.get("text", "") for m in (mem_a.short_term_context or {}).get("recent_messages", []))
+        assert "Hello there" not in short_a_text
+
+        # Conversation ownership is separate.
+        convs_a = contact_memory.contact_conversations(db, a)
+        convs_b = contact_memory.contact_conversations(db, b)
+        ids_a = {c.id for c in convs_a}
+        ids_b = {c.id for c in convs_b}
+        assert ids_a and ids_b and ids_a.isdisjoint(ids_b)
+        assert all((c.metadata_json or {}).get("contact_id") == a.id for c in convs_a)
+        assert all((c.metadata_json or {}).get("contact_id") == b.id for c in convs_b)
+
+        # Retrieval for B contains only B's context.
+        ctx_b = retrieval.retrieve_context(db, b, None, "Do you remember where I live?")
+        ctx_b_text = str(ctx_b).lower()
+        for leaked in ("zebediah", "quillfeather", "ohio", "retired teacher"):
+            assert leaked not in ctx_b_text
+        assert ctx_b["established_facts"]["packieai_statements"] == [] or not any(
+            "That sounds nice" in s for s in ctx_b["established_facts"]["packieai_statements"]
+        )
+        ctx_a = retrieval.retrieve_context(db, a, None, "Do you remember where I live?")
+        assert any("Ohio" in s for s in ctx_a["established_facts"]["contact_statements"])
+        assert "Hello there" not in str(ctx_a)
     finally:
         db.close()
+
+    # The contact APIs also keep history and memory separate.
+    con_b = client.get(f"/api/contacts/{b.id}", headers=HEADERS)
+    assert con_b.status_code == 200
+    body_b = con_b.text
+    for leaked in ("Zebediah", "Quillfeather", "Ohio", "retired teacher", "That sounds nice"):
+        assert leaked.lower() not in body_b.lower()
+    msgs_b = client.get(f"/api/contacts/{b.id}/messages", headers=HEADERS).json()["items"]
+    assert any("Hello there" in (m.get("text") or "") for m in msgs_b)
+    assert not any("Zebediah" in (m.get("text") or "") or "Ohio" in (m.get("text") or "") for m in msgs_b)
+    mem_api_b = client.get(f"/api/contacts/{b.id}/memory", headers=HEADERS).json()
+    facts_api_b = " ".join(mem_api_b.get("facts", {}).get("contact_statements", [])).lower()
+    assert "zebediah" not in facts_api_b and "ohio" not in facts_api_b
+    msgs_a = client.get(f"/api/contacts/{a.id}/messages", headers=HEADERS).json()["items"]
+    assert not any("Hello there" in (m.get("text") or "") for m in msgs_a)
 
 
 # TEST 2 - RETURNING CONTACT (21 days later)

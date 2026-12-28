@@ -13,12 +13,16 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from ..core.models import (
+    Case,
     CaseConversation,
     Contact,
     ContactMemory,
     Conversation,
     ConversationMessage,
+    DistributionAttribution,
     MemoryFact,
+    MemorySummarySegment,
+    ScamClassification,
 )
 from ..messaging import intel
 from ..intelligence import scam_classifier
@@ -36,6 +40,12 @@ TRIVIAL_STATEMENTS = {
     "i am alright", "i'm alright", "i think so", "i don't know", "i do not know",
 }
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+# Statements about future payments/actions are claims, not confirmed facts.
+CLAIM_PATTERNS = re.compile(
+    r"\b(i will pay|i'll pay|i will send|i'll send|i promise|i have sent|i sent the|i have paid|"
+    r"i already paid|i transferred|i am sending|i'm sending|i need you to|i want you to)\b",
+    re.IGNORECASE,
+)
 SHARED_FACT_KINDS = {"url", "email", "wallet_btc", "wallet_eth", "wallet_trx", "cashapp", "bank_account", "routing_number", "payment_method", "gift_card_brand"}
 STATEMENT_MAX_LEN = 280
 
@@ -64,20 +74,189 @@ def _new_contact_uid() -> str:
     return "CT-" + secrets.token_hex(5).upper()
 
 
+def recorded_project(metadata: Optional[dict]) -> str:
+    """Return only the project id recorded on a record. Missing means unassigned."""
+    if not isinstance(metadata, dict):
+        return ""
+    return str(metadata.get("project_id") or "").strip()
+
+
+def normalize_project(project_id: Optional[str]) -> str:
+    """Resolve an event project id. None uses the configured default; "" stays unassigned."""
+    if project_id is None:
+        return str(settings.PHOTON_PROJECT_ID or "").strip()
+    return str(project_id).strip()
+
+
+PHONE_IDENTITY_RE = re.compile(r"\+[1-9]\d{5,14}")
+
+
+def _identity_is_phone(normalized: str) -> bool:
+    """An E.164 phone identity is the same person across linked messaging channels."""
+    return bool(normalized and PHONE_IDENTITY_RE.fullmatch(normalized))
+
+
+def contact_platforms(contact: Contact) -> list[str]:
+    """All linked channels for this contact. Phone identities may span iMessage, WhatsApp, SMS."""
+    meta = contact.metadata_json or {}
+    platforms = []
+    for value in [contact.platform] + list(meta.get("platforms") or []):
+        p = str(value or "").strip().lower()
+        if p and p not in platforms:
+            platforms.append(p)
+    return platforms
+
+
+def _merge_recent_messages(first: Optional[dict], second: Optional[dict]) -> list[dict]:
+    items = []
+    for short in (first or {}, second or {}):
+        for item in (short.get("recent_messages") or []):
+            if isinstance(item, dict):
+                items.append(item)
+    items.sort(key=lambda x: x.get("at") or "")
+    return items[-6:]
+
+
+def _merge_cross_channel_contacts(db: Session, canonical: Contact, duplicates: list[Contact]) -> Contact:
+    """Consolidate duplicate contact rows for the same phone identity and project.
+
+    Existing production rows created by the old per-channel identity model are merged
+    into the oldest contact without crossing the project boundary.
+    """
+    project = recorded_project(canonical.metadata_json)
+    platforms = contact_platforms(canonical)
+    memory = db.query(ContactMemory).filter_by(contact_id=canonical.id).first()
+    first_seen = [canonical.first_seen_at] if canonical.first_seen_at else []
+    last_seen = [canonical.last_seen_at] if canonical.last_seen_at else []
+
+    for dup in duplicates:
+        if dup.id == canonical.id:
+            continue
+        for p in contact_platforms(dup):
+            if p not in platforms:
+                platforms.append(p)
+        if dup.first_seen_at:
+            first_seen.append(dup.first_seen_at)
+        if dup.last_seen_at:
+            last_seen.append(dup.last_seen_at)
+        if not canonical.display_name and dup.display_name:
+            canonical.display_name = dup.display_name
+        if not canonical.phone_number and dup.phone_number:
+            canonical.phone_number = dup.phone_number
+
+        db.query(MemoryFact).filter_by(contact_id=dup.id).update(
+            {MemoryFact.contact_id: canonical.id}, synchronize_session=False,
+        )
+        db.query(MemorySummarySegment).filter_by(contact_id=dup.id).update(
+            {MemorySummarySegment.contact_id: canonical.id}, synchronize_session=False,
+        )
+        db.query(ScamClassification).filter_by(contact_id=dup.id).update(
+            {ScamClassification.contact_id: canonical.id}, synchronize_session=False,
+        )
+        dup_memory = db.query(ContactMemory).filter_by(contact_id=dup.id).first()
+        if dup_memory is not None:
+            if memory is None:
+                dup_memory.contact_id = canonical.id
+                memory = dup_memory
+            else:
+                short = dict(memory.short_term_context or {})
+                dup_short = dict(dup_memory.short_term_context or {})
+                short["recent_messages"] = _merge_recent_messages(short, dup_short)
+                for key, value in dup_short.items():
+                    if key != "recent_messages" and not short.get(key) and value:
+                        short[key] = value
+                memory.short_term_context = short
+                topics, seen_topics = [], set()
+                for item in list(memory.unresolved_topics or []) + list(dup_memory.unresolved_topics or []):
+                    if not isinstance(item, dict):
+                        continue
+                    key = ((item.get("from") or ""), (item.get("text") or "").lower())
+                    if key not in seen_topics:
+                        seen_topics.add(key)
+                        topics.append(item)
+                memory.unresolved_topics = topics[-8:]
+                db.delete(dup_memory)
+
+        for conv in db.query(Conversation).order_by(Conversation.id.asc()).all():
+            meta = dict(conv.metadata_json or {})
+            if meta.get("contact_id") == dup.id and recorded_project(meta) == project:
+                meta["contact_id"] = canonical.id
+                conv.metadata_json = meta
+
+        if dup.case_id and not canonical.case_id:
+            canonical.case_id = dup.case_id
+            case = db.query(Case).filter_by(id=dup.case_id).first()
+            if case is not None:
+                case.metadata_json = {
+                    **(case.metadata_json or {}),
+                    "contact_id": canonical.id,
+                    "contact_handle": canonical.normalized_phone,
+                }
+        for attr in db.query(DistributionAttribution).filter_by(contact_id=dup.id).all():
+            attr.contact_id = canonical.id
+        db.flush()
+        db.delete(dup)
+
+    canonical.metadata_json = {
+        **(canonical.metadata_json or {}),
+        "project_id": project,
+        "platforms": platforms,
+    }
+    if first_seen:
+        canonical.first_seen_at = min(first_seen, key=lambda dt: _aware(dt))
+    if last_seen:
+        canonical.last_seen_at = max(last_seen, key=lambda dt: _aware(dt))
+
+    # Deduplicate facts moved from the duplicate rows.
+    seen_facts = set()
+    for fact in db.query(MemoryFact).filter_by(contact_id=canonical.id).order_by(MemoryFact.id.asc()).all():
+        key = (fact.fact_type, " ".join((fact.fact or "").lower().split()))
+        if key in seen_facts:
+            db.delete(fact)
+        else:
+            seen_facts.add(key)
+    db.flush()
+    memory = get_memory(db, canonical)
+    rebuild_summary(db, canonical, memory)
+    db.flush()
+    return canonical
+
+
 def get_or_create_contact(
     db: Session,
     platform: str,
     handle: str,
     conversation: Optional[Conversation] = None,
     commit: bool = False,
+    project_id: Optional[str] = None,
 ) -> Contact:
+    """One persistent identity per (verified phone handle, project) across channels.
+
+    A valid E.164 phone number is the same identity on iMessage, WhatsApp and SMS,
+    so memory follows the number across those channels inside one Photon project.
+    Non-phone handles (email, Telegram username) stay scoped to their platform.
+    Matching requires the recorded project id to equal the incoming project exactly.
+    A legacy record with no project is never silently assigned to an unrelated project.
+    Duplicate rows for the same identity and project are consolidated into the oldest row.
+    """
     normalized = normalize_handle(handle)
     platform = (platform or "imessage").lower()
-    contact = (
+    project = normalize_project(project_id)
+    phone_identity = _identity_is_phone(normalized)
+    candidates = (
         db.query(Contact)
-        .filter_by(normalized_phone=normalized, platform=platform)
-        .first()
+        .filter_by(normalized_phone=normalized)
+        .order_by(Contact.id.asc())
+        .all()
     )
+    matches = [
+        c for c in candidates
+        if recorded_project(c.metadata_json) == project
+        and (phone_identity or (c.platform or "").lower() == platform)
+    ]
+    contact = matches[0] if matches else None
+    if contact is not None and len(matches) > 1:
+        contact = _merge_cross_channel_contacts(db, contact, matches[1:])
     now = _utcnow()
     if contact is None:
         contact = Contact(
@@ -88,7 +267,7 @@ def get_or_create_contact(
             display_name=(conversation.peer_display_name if conversation else None),
             first_seen_at=now,
             last_seen_at=now,
-            metadata_json={},
+            metadata_json={"project_id": project, "platforms": [platform]},
         )
         db.add(contact)
         db.flush()
@@ -96,10 +275,22 @@ def get_or_create_contact(
         db.flush()
     else:
         contact.last_seen_at = now
+        platforms = contact_platforms(contact)
+        if platform not in platforms:
+            platforms.append(platform)
+        contact.metadata_json = {
+            **(contact.metadata_json or {}),
+            "project_id": project,
+            "platforms": platforms,
+        }
         if conversation and conversation.peer_display_name and not contact.display_name:
             contact.display_name = conversation.peer_display_name
     if conversation is not None:
-        conversation.metadata_json = {**(conversation.metadata_json or {}), "contact_id": contact.id}
+        conversation.metadata_json = {
+            **(conversation.metadata_json or {}),
+            "contact_id": contact.id,
+            "project_id": project,
+        }
         if conversation.channel:
             contact.phone_number = contact.phone_number or (handle if raw_is_phone(handle) else None)
     if conversation is not None and conversation.mode != "trusted" and not contact.case_id:
@@ -147,15 +338,30 @@ def link_conversations_to_case(db: Session, contact: Contact, case_id: int) -> N
 
 
 def contact_conversations(db: Session, contact: Contact) -> list[Conversation]:
-    """All conversations that belong to this contact."""
+    """All conversations that belong to this contact within the same project boundary.
+
+    Legacy conversations without contact_id link only when handle and recorded
+    project match. For non-phone handles the platform must match too; a verified
+    phone identity may link to its conversations on another channel. Records with
+    a different or unknown project fail closed and are never attached elsewhere.
+    """
     rows = db.query(Conversation).order_by(Conversation.id.asc()).all()
-    linked = [c for c in rows if (c.metadata_json or {}).get("contact_id") == contact.id]
-    if not linked:
-        # Legacy conversations without contact_id: match by normalized handle + channel.
-        for c in rows:
-            if c.channel == contact.platform and normalize_handle(c.peer_handle) == contact.normalized_phone:
-                c.metadata_json = {**(c.metadata_json or {}), "contact_id": contact.id}
+    contact_project = recorded_project(contact.metadata_json)
+    linked = []
+    for c in rows:
+        meta = c.metadata_json or {}
+        owner = meta.get("contact_id")
+        if owner:
+            if owner == contact.id and recorded_project(meta) == contact_project:
                 linked.append(c)
+            continue
+        if c.channel != contact.platform and not _identity_is_phone(contact.normalized_phone):
+            continue
+        if normalize_handle(c.peer_handle) != contact.normalized_phone:
+            continue
+        if recorded_project(meta) != contact_project:
+            continue
+        linked.append(c)
     return linked
 
 
@@ -243,11 +449,15 @@ def _add_fact(
 
 
 def _trim_facts(db: Session, contact: Contact) -> None:
+    """Preserve all facts by default. Only trim when an operator sets a positive hard cap."""
+    hard_cap = int(getattr(settings, "MEMORY_FACT_HARD_CAP", 0) or 0)
+    if hard_cap <= 0:
+        return
     rows = (
         db.query(MemoryFact).filter_by(contact_id=contact.id)
         .order_by(MemoryFact.updated_at.desc(), MemoryFact.id.desc()).all()
     )
-    keep = {id(r) for r in rows[: max(20, settings.MEMORY_MAX_FACTS)]}
+    keep = {id(r) for r in rows[:max(1, hard_cap)]}
     for r in rows:
         if id(r) not in keep:
             db.delete(r)
@@ -260,8 +470,59 @@ def contact_message_count(db: Session, contact: Contact) -> int:
     return db.query(ConversationMessage).filter(ConversationMessage.conversation_id.in_(conv_ids)).count()
 
 
+def _update_rolling_segments(db: Session, contact: Contact) -> list[MemorySummarySegment]:
+    """Compress older messages into compact rolling segments to save prompt tokens."""
+    conv_ids = [c.id for c in contact_conversations(db, contact)]
+    if not conv_ids:
+        return []
+    recent_limit = max(2, settings.MEMORY_RECENT_MESSAGES)
+    messages = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.conversation_id.in_(conv_ids))
+        .order_by(ConversationMessage.id.asc())
+        .all()
+    )
+    earlier = messages[:-recent_limit] if len(messages) > recent_limit else []
+    if not earlier:
+        return []
+    chunk_size = max(5, int(getattr(settings, "MEMORY_SEGMENT_MESSAGES", 20)))
+    segments = db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
+    existing_ends = {s.end_message_id for s in segments}
+    for start in range(0, len(earlier), chunk_size):
+        chunk = earlier[start:start + chunk_size]
+        end_id = chunk[-1].id
+        if end_id in existing_ends:
+            continue
+        lines = []
+        for m in chunk:
+            who = "Contact" if m.direction == "inbound" else "You"
+            text = " ".join((m.text or "").split())[:160]
+            if text:
+                lines.append(f"{who}: {text}")
+        if not lines:
+            continue
+        db.add(MemorySummarySegment(
+            contact_id=contact.id,
+            start_message_id=chunk[0].id,
+            end_message_id=end_id,
+            message_count=len(chunk),
+            summary=" | ".join(lines)[:2000],
+        ))
+        existing_ends.add(end_id)
+    db.flush()
+    # Preserve rolling segments by default. Destructive capping is opt-in only.
+    segment_cap = int(getattr(settings, "MEMORY_SEGMENT_HARD_CAP", 0) or 0)
+    if segment_cap > 0:
+        all_segments = db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
+        for old in all_segments[:-max(1, segment_cap)]:
+            db.delete(old)
+        db.flush()
+    return db.query(MemorySummarySegment).filter_by(contact_id=contact.id).order_by(MemorySummarySegment.id.asc()).all()
+
+
 def rebuild_summary(db: Session, contact: Contact, memory: ContactMemory) -> None:
     """Deterministic, incremental summary. Source messages stay untouched."""
+    segments = _update_rolling_segments(db, contact)
     facts = (
         db.query(MemoryFact).filter_by(contact_id=contact.id)
         .order_by(MemoryFact.updated_at.desc(), MemoryFact.id.desc()).limit(max(20, settings.MEMORY_MAX_FACTS)).all()
@@ -277,8 +538,9 @@ def rebuild_summary(db: Session, contact: Contact, memory: ContactMemory) -> Non
         return list(reversed(out))
 
     contact_said = _latest("contact_statement", settings.MEMORY_SUMMARY_ITEMS)
+    verified = _latest("verified_fact", 6)
     bot_said = _latest("packieai_statement", 5)
-    unverified = _latest("unverified_claim", 4)
+    unverified = _latest("unverified_claim", 6)
     indicators = _latest("shared_indicator", 6)
     classification = scam_classifier.current_classification(db, contact.id)
     cls_text = classification.get("primary_label") or "Unclassified"
@@ -288,14 +550,20 @@ def rebuild_summary(db: Session, contact: Contact, memory: ContactMemory) -> Non
         f"Contact {contact.normalized_phone} on {contact.platform}. Messages: {contact_message_count(db, contact)}.",
         f"Assessment: {cls_text} ({classification.get('label', 'Unclassified')}).",
     ]
+    if verified:
+        lines.append("Verified facts (operator-confirmed): " + " | ".join(verified))
     if contact_said:
-        lines.append("Contact has said: " + " | ".join(contact_said))
+        lines.append("Contact has said (user-stated, not verified): " + " | ".join(contact_said))
     if bot_said:
         lines.append("You (PackieAI victim persona) have said: " + " | ".join(bot_said))
     if unverified:
-        lines.append("Claims / requests to verify: " + " | ".join(unverified))
+        lines.append("Unverified claims / assumptions (not confirmed): " + " | ".join(unverified))
     if indicators:
         lines.append("Shared indicators: " + " | ".join(indicators))
+    if segments:
+        lines.append("Earlier conversation segments (compressed):")
+        for seg in segments[-4:]:
+            lines.append(f"- messages {seg.start_message_id}-{seg.end_message_id}: {(seg.summary or '')[:400]}")
     unresolved = memory.unresolved_topics or []
     if unresolved:
         lines.append("Unresolved topics: " + " | ".join(u.get("text", "") for u in unresolved if isinstance(u, dict)))
@@ -314,6 +582,9 @@ def ingest_inbound(
     db: Session, contact: Contact, conversation: Conversation, message: ConversationMessage, text: str,
 ) -> None:
     """Store what the contact said, update memory and classification. Contact-scoped."""
+    # Verification messages are never written to contact memory, including redacted text.
+    if (message.meta or {}).get("suppress_memory") or (message.meta or {}).get("verification_uid"):
+        return
     now = _aware(message.created_at) or _utcnow()
     contact.last_seen_at = now
     if contact.first_seen_at is None:
@@ -322,13 +593,12 @@ def ingest_inbound(
 
     # Facts: contact statements, claims and shared indicators
     for sentence in extract_statements(text or "", limit=3):
-        lowered = sentence.lower()
-        fact_type = "contact_statement"
-        if any(k in lowered for k in ("i need", "i want", "send me", "i will pay", "i promise", "i'll send")):
-            fact_type = "contact_statement"
-            confidence = 0.65
+        # Separate user-stated facts from unverified claims/assumptions (payment promises,
+        # "I sent" assertions, requests). Both are contact-derived and still unverified.
+        if CLAIM_PATTERNS.search(sentence):
+            fact_type, confidence = "unverified_claim", 0.45
         else:
-            confidence = 0.6
+            fact_type, confidence = "contact_statement", 0.6
         _add_fact(db, contact, sentence, fact_type, message.id, "inbound_message", confidence)
     for item in intel.extract_intel(text or ""):
         if item["kind"] in SHARED_FACT_KINDS:
@@ -384,6 +654,83 @@ def ingest_outbound(
     db.flush()
 
 
+def _fact_audit(db: Session, contact: Contact, entry: dict) -> None:
+    meta = dict(contact.metadata_json or {})
+    history = list(meta.get("fact_reviews") or [])
+    history.append(entry)
+    meta["fact_reviews"] = history[-50:]
+    contact.metadata_json = meta
+
+
+def confirm_fact(
+    db: Session, contact: Contact, fact_id: int, reviewer: Optional[str] = None,
+    note: Optional[str] = None, commit: bool = True,
+) -> Optional[dict]:
+    """Mark one contact-scoped fact as operator-confirmed. Never changes other contacts."""
+    from ..core.models import MemoryFact as FactModel
+
+    fact = db.query(FactModel).filter_by(id=fact_id, contact_id=contact.id).first()
+    if fact is None:
+        return None
+    fact.fact_type = "verified_fact"
+    fact.confidence = 1.0
+    fact.updated_at = _utcnow()
+    _fact_audit(db, contact, {
+        "action": "verify", "fact_id": fact.id, "reviewer": (reviewer or "operator")[:120],
+        "note": (note or "")[:500] or None, "at": _utcnow().isoformat(),
+    })
+    memory = get_memory(db, contact)
+    rebuild_summary(db, contact, memory)
+    db.flush()
+    if commit:
+        db.commit()
+    return {
+        "id": fact.id, "fact": fact.fact, "fact_type": fact.fact_type,
+        "confidence": fact.confidence, "source_message_id": fact.source_message_id,
+    }
+
+
+def correct_fact(
+    db: Session, contact: Contact, fact_id: int, corrected_text: str,
+    reviewer: Optional[str] = None, note: Optional[str] = None, commit: bool = True,
+) -> Optional[dict]:
+    """Operator correction: keep the old fact as superseded history and add a verified fact."""
+    from ..core.models import MemoryFact as FactModel
+
+    fact = db.query(FactModel).filter_by(id=fact_id, contact_id=contact.id).first()
+    if fact is None:
+        return None
+    cleaned = " ".join((corrected_text or "").split())[:STATEMENT_MAX_LEN]
+    if not cleaned:
+        raise ValueError("corrected text is required")
+    fact.fact_type = "superseded_fact"
+    fact.confidence = min(float(fact.confidence or 0.0), 0.2)
+    fact.updated_at = _utcnow()
+    corrected = _add_fact(
+        db, contact, cleaned, "verified_fact", fact.source_message_id,
+        "operator_correction", confidence=1.0,
+    )
+    if corrected is not None:
+        corrected.updated_at = _utcnow()
+    _fact_audit(db, contact, {
+        "action": "correct", "fact_id": fact.id, "corrected_fact_id": corrected.id if corrected else None,
+        "reviewer": (reviewer or "operator")[:120], "note": (note or "")[:500] or None,
+        "at": _utcnow().isoformat(),
+    })
+    memory = get_memory(db, contact)
+    rebuild_summary(db, contact, memory)
+    db.flush()
+    if commit:
+        db.commit()
+    return {
+        "superseded": {"id": fact.id, "fact": fact.fact, "fact_type": fact.fact_type, "confidence": fact.confidence},
+        "corrected": ({
+            "id": corrected.id, "fact": corrected.fact, "fact_type": corrected.fact_type,
+            "confidence": corrected.confidence, "source_message_id": corrected.source_message_id,
+        } if corrected is not None else None),
+    }
+
+
 def serialize_memory(db: Session, contact: Contact) -> dict:
     memory = get_memory(db, contact)
     facts = (
@@ -396,6 +743,7 @@ def serialize_memory(db: Session, contact: Contact) -> dict:
         "phone_number": contact.phone_number,
         "normalized_phone": contact.normalized_phone,
         "platform": contact.platform,
+        "platforms": contact_platforms(contact),
         "display_name": contact.display_name,
         "first_seen_at": contact.first_seen_at.isoformat() if contact.first_seen_at else None,
         "last_seen_at": contact.last_seen_at.isoformat() if contact.last_seen_at else None,
@@ -407,16 +755,25 @@ def serialize_memory(db: Session, contact: Contact) -> dict:
             "summary_message_count": memory.summary_message_count or 0,
             "last_updated": memory.last_updated.isoformat() if memory.last_updated else None,
         },
+        "project_id": recorded_project(contact.metadata_json),
         "facts": {
             "contact_statements": [f.fact for f in facts if f.fact_type == "contact_statement"],
             "packieai_statements": [f.fact for f in facts if f.fact_type == "packieai_statement"],
             "shared_indicators": [f.fact for f in facts if f.fact_type == "shared_indicator"],
             "verified_facts": [f.fact for f in facts if f.fact_type == "verified_fact"],
             "unverified_claims": [f.fact for f in facts if f.fact_type == "unverified_claim"],
+            "superseded_facts": [f.fact for f in facts if f.fact_type == "superseded_fact"],
             "all": [{"id": f.id, "fact": f.fact, "fact_type": f.fact_type, "confidence": f.confidence,
-                     "source_message_id": f.source_message_id,
+                     "source_message_id": f.source_message_id, "source_type": f.source_type,
                      "updated_at": f.updated_at.isoformat() if f.updated_at else None} for f in facts],
         },
+        "summary_segments": [
+            {"id": s.id, "start_message_id": s.start_message_id, "end_message_id": s.end_message_id,
+             "message_count": s.message_count, "summary": s.summary,
+             "created_at": s.created_at.isoformat() if s.created_at else None}
+            for s in db.query(MemorySummarySegment).filter_by(contact_id=contact.id)
+            .order_by(MemorySummarySegment.id.asc()).all()
+        ],
     }
 
 
@@ -430,8 +787,9 @@ def backfill_missing_contacts(db: Session, max_conversations: int = 100) -> int:
             continue
         if conv.mode == "trusted" or (conv.peer_handle or "").strip().lower() in ("", "unknown"):
             continue
+        conv_project = recorded_project(conv.metadata_json)
         existing = db.query(Contact).filter_by(normalized_phone=normalize_handle(conv.peer_handle), platform=(conv.channel or "imessage").lower()).first()
-        contact = get_or_create_contact(db, conv.channel or "imessage", conv.peer_handle, conv)
+        contact = get_or_create_contact(db, conv.channel or "imessage", conv.peer_handle, conv, project_id=conv_project)
         if contact.first_seen_at is None or (conv.first_message_at and _aware(conv.first_message_at) < _aware(contact.first_seen_at)):
             contact.first_seen_at = _aware(conv.first_message_at) or contact.first_seen_at
         if existing is None:
@@ -439,6 +797,8 @@ def backfill_missing_contacts(db: Session, max_conversations: int = 100) -> int:
         # Build memory from this conversation's messages once (facts dedupe, original messages untouched)
         for msg in db.query(ConversationMessage).filter_by(conversation_id=conv.id).order_by(ConversationMessage.id.asc()).all():
             if not msg.text:
+                continue
+            if (msg.meta or {}).get("suppress_memory") or (msg.meta or {}).get("verification_uid"):
                 continue
             if msg.direction == "inbound":
                 ingest_inbound(db, contact, conv, msg, msg.text)

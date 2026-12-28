@@ -102,7 +102,7 @@ def test_gate_requires_verified_email_code(client, monkeypatch):
     }
     assert client.get("/api/settings/ai", headers={**HEADERS, "Cf-Access-Jwt-Assertion": "good-token"}).status_code == 200
     page = client.get("/dashboard/", headers={"Cf-Access-Jwt-Assertion": "good-token"})
-    assert page.status_code == 200 and "ScamBot" in page.text
+    assert page.status_code == 200 and "PackieAI" in page.text
 
     # Good cookie token (browser flow after email code): allowed
     client.cookies.set("CF_Authorization", "good-token")

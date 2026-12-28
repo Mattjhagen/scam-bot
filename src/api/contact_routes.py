@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -75,6 +76,7 @@ def get_contact(contact_id: int, db: Session = Depends(get_db)):
     data = _serialize_contact_summary(db, contact)
     data["memory_detail"] = contact_memory.serialize_memory(db, contact)
     data["classification_history"] = scam_classifier.classification_history(db, contact.id)
+    data["classification_snapshots"] = scam_classifier.classification_snapshots(db, contact.id)
     convs = contact_memory.contact_conversations(db, contact)
     data["conversations"] = [{
         "id": c.id, "channel": c.channel, "space_id": c.space_id, "peer_handle": c.peer_handle,
@@ -149,6 +151,61 @@ def reclassify_contact(contact_id: int, db: Session = Depends(get_db)):
     contact = _contact_or_404(db, contact_id)
     result = scam_classifier.classify_contact(db, contact, commit=True)
     return {"contact_id": contact.id, "result": result, "current": scam_classifier.current_classification(db, contact.id)}
+
+
+class FactVerifyRequest(BaseModel):
+    reviewer: Optional[str] = None
+    note: Optional[str] = None
+
+
+class FactCorrectRequest(BaseModel):
+    text: str
+    reviewer: Optional[str] = None
+    note: Optional[str] = None
+
+
+class ClassificationReviewRequest(BaseModel):
+    review_status: str = "reviewed"
+    reviewer: Optional[str] = None
+    note: Optional[str] = None
+
+
+@router.post("/api/contacts/{contact_id}/classification/review", dependencies=[Depends(_auth)])
+def review_classification(contact_id: int, payload: ClassificationReviewRequest, db: Session = Depends(get_db)):
+    """Operator review of the current heuristic classification; does not alter evidence or score."""
+    contact = _contact_or_404(db, contact_id)
+    review = scam_classifier.set_operator_review(
+        db, contact.id, review_status=payload.review_status, reviewer=payload.reviewer, note=payload.note, commit=True,
+    )
+    return {"contact_id": contact.id, "operator_review": review, "current": scam_classifier.current_classification(db, contact.id)}
+
+
+@router.post("/api/contacts/{contact_id}/facts/{fact_id}/verify", dependencies=[Depends(_auth)])
+def verify_contact_fact(contact_id: int, fact_id: int, payload: Optional[FactVerifyRequest] = None, db: Session = Depends(get_db)):
+    """Operator confirms one contact-scoped fact as verified. Does not alter other contacts."""
+    contact = _contact_or_404(db, contact_id)
+    payload = payload or FactVerifyRequest()
+    result = contact_memory.confirm_fact(
+        db, contact, fact_id, reviewer=payload.reviewer, note=payload.note, commit=True,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Fact not found for this contact")
+    return {"contact_id": contact.id, "verified": result, "current": scam_classifier.current_classification(db, contact.id)}
+
+
+@router.post("/api/contacts/{contact_id}/facts/{fact_id}/correct", dependencies=[Depends(_auth)])
+def correct_contact_fact(contact_id: int, fact_id: int, payload: FactCorrectRequest, db: Session = Depends(get_db)):
+    """Operator correction: supersede the old fact (kept as history) and add a verified fact."""
+    contact = _contact_or_404(db, contact_id)
+    try:
+        result = contact_memory.correct_fact(
+            db, contact, fact_id, payload.text, reviewer=payload.reviewer, note=payload.note, commit=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if result is None:
+        raise HTTPException(status_code=404, detail="Fact not found for this contact")
+    return {"contact_id": contact.id, "correction": result, "memory": contact_memory.serialize_memory(db, contact)}
 
 
 @router.get("/api/contacts/{contact_id}/case", dependencies=[Depends(_auth)])

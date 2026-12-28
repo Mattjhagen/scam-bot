@@ -10,6 +10,7 @@ from typing import Optional
 import phonenumbers
 from phonenumbers import NumberParseException
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.models import (
@@ -54,14 +55,38 @@ def _number_variants(raw: str, e164: Optional[str]) -> list[str]:
     return [v for v in values if v]
 
 
+def _get_or_create_phone_row(db: Session, key: str) -> PhoneIntel:
+    """Return the row for key, or insert it without breaking concurrent writers."""
+    row = db.query(PhoneIntel).filter_by(phone_number=key).first()
+    if row is not None:
+        return row
+    try:
+        # The savepoint keeps a duplicate-key collision from rolling back the
+        # caller's outer transaction (for example other rows in a sync batch).
+        with db.begin_nested():
+            row = PhoneIntel(phone_number=key)
+            db.add(row)
+            db.flush()
+        return row
+    except IntegrityError:
+        # Another writer inserted the same phone first. Locking read sees that
+        # committed row on engines with snapshot reads; SQLite ignores FOR UPDATE.
+        existing = (
+            db.query(PhoneIntel)
+            .filter_by(phone_number=key)
+            .with_for_update()
+            .first()
+        )
+        if existing is None:
+            raise
+        return existing
+
+
 def sync_phone(db: Session, raw: str) -> PhoneIntel:
     """Create/update the phone-intel row from observed conversations and reports."""
     info = normalize_phone(raw)
     key = (info.get("e164") or raw or "").strip()
-    row = db.query(PhoneIntel).filter_by(phone_number=key).first()
-    if row is None:
-        row = PhoneIntel(phone_number=key)
-        db.add(row)
+    row = _get_or_create_phone_row(db, key)
     row.e164 = info.get("e164")
     row.country_code = info.get("country_code")
     row.region_hint = info.get("region_hint")

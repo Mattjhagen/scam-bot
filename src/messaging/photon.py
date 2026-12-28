@@ -20,12 +20,74 @@ logger = logging.getLogger("scambot.photon")
 
 API_VERSION = "2026-07-01"
 
+# Photon 2026-07-01 outbound content support. WhatsApp Business can receive media but
+# can only send text. Personal WhatsApp can send media inside its allowed context.
+ATTACHMENT_CHANNELS = frozenset({"imessage", "sms", "telegram", "whatsapp", "email"})
+TYPING_CHANNELS = frozenset({"imessage", "telegram"})
+# Photon problem codes that mean the request may have taken effect. Never auto-retry these.
+OUTCOME_UNKNOWN_CODES = frozenset({"OPERATION_OUTCOME_UNKNOWN", "IDEMPOTENCY_REQUEST_IN_PROGRESS"})
+SAFE_RETRY_CODES = frozenset({"RATE_LIMITED"})
+
+
+def channel_supports_attachments(channel: Optional[str]) -> bool:
+    return str(channel or "").strip().lower() in ATTACHMENT_CHANNELS
+
+
+def channel_supports_typing(channel: Optional[str]) -> bool:
+    return str(channel or "").strip().lower() in TYPING_CHANNELS
+
+
+def _parse_problem(body: Any) -> dict:
+    if isinstance(body, dict):
+        return body
+    if isinstance(body, (bytes, bytearray)):
+        try:
+            body = body.decode("utf-8", errors="replace")
+        except Exception:
+            return {}
+    if isinstance(body, str) and body.strip().startswith("{"):
+        try:
+            import json
+            parsed = json.loads(body)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
 
 class PhotonError(Exception):
-    def __init__(self, message: str, status_code: Optional[int] = None, body: Any = None):
+    def __init__(
+        self,
+        message: str,
+        status_code: Optional[int] = None,
+        body: Any = None,
+        code: Optional[str] = None,
+        title: Optional[str] = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
+        problem = _parse_problem(body)
+        self.code = code or (str(problem.get("code")) if problem.get("code") else None)
+        self.title = title or (str(problem.get("title")) if problem.get("title") else None)
+        self.detail = str(problem.get("detail"))[:500] if problem.get("detail") else None
+        self.request_id = problem.get("requestId")
+
+    @property
+    def outcome_unknown(self) -> bool:
+        """True when the provider may have accepted the request and the result is uncertain."""
+        if self.code in OUTCOME_UNKNOWN_CODES:
+            return True
+        if self.status_code is None:
+            return True  # transport timeout/connection failure after the request could be sent
+        return self.status_code == 408 or self.status_code >= 500
+
+    @property
+    def safe_retryable(self) -> bool:
+        """True only when the provider clearly rejected the request without creating a message."""
+        if self.outcome_unknown:
+            return False
+        return self.status_code == 429 or self.code in SAFE_RETRY_CODES
 
 
 def _header(headers: Mapping[str, Any], name: str) -> Optional[str]:
@@ -174,10 +236,13 @@ class PhotonClient:
         except httpx.HTTPError as exc:
             raise PhotonError(f"Photon request failed: {exc}") from exc
         if response.status_code >= 400:
+            problem = _parse_problem(response.text)
             raise PhotonError(
                 f"Photon API error {response.status_code}: {response.text[:500]}",
                 status_code=response.status_code,
-                body=response.text,
+                body=problem or response.text,
+                code=(str(problem.get("code")) if problem.get("code") else None),
+                title=(str(problem.get("title")) if problem.get("title") else None),
             )
         content_type = response.headers.get("content-type", "")
         if content_type.startswith("application/json"):
@@ -193,6 +258,28 @@ class PhotonClient:
             "spaceId": space_id,
             "senderId": sender_id,
             "content": {"type": "text", "format": "plain", "text": text},
+        }
+        result = await self._request(
+            "POST",
+            f"/v1/projects/{self.project_id}/messages",
+            json_body=body,
+            headers=self._headers(idempotency_key),
+        )
+        return result if isinstance(result, dict) else {"raw": result}
+
+    async def send_typing(
+        self, space_id: str, sender_id: str, active: bool = True, idempotency_key: Optional[str] = None
+    ) -> dict:
+        """Start/refresh or stop a typing indicator (Photon 2.0 message content).
+
+        Official Beta schema: content={type:"typing", active:true|false}. Supported only on
+        documented channels; callers must gate by channel and handle 422 unsupported errors.
+        """
+        self._require_configured()
+        body = {
+            "spaceId": space_id,
+            "senderId": sender_id,
+            "content": {"type": "typing", "active": bool(active)},
         }
         result = await self._request(
             "POST",
@@ -245,9 +332,12 @@ class PhotonClient:
         except httpx.HTTPError as exc:
             raise PhotonError(f"Photon download failed: {exc}") from exc
         if response.status_code >= 400:
+            problem = _parse_problem(response.text)
             raise PhotonError(
                 f"Photon API error {response.status_code}: {response.text[:500]}",
                 status_code=response.status_code,
-                body=response.text,
+                body=problem or response.text,
+                code=(str(problem.get("code")) if problem.get("code") else None),
+                title=(str(problem.get("title")) if problem.get("title") else None),
             )
         return response.content, response.headers.get("content-type", "application/octet-stream")

@@ -534,6 +534,20 @@ class MemoryFact(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class MemorySummarySegment(Base):
+    """Rolling summary segment. Older messages are summarised into compact segments."""
+    __tablename__ = "memory_summary_segments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=False, index=True)
+    start_message_id = Column(Integer, nullable=True)
+    end_message_id = Column(Integer, nullable=True)
+    message_count = Column(Integer, default=0)
+    summary = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class ScamClassification(Base):
     """One classification snapshot for a contact. Older rows stay for history."""
     __tablename__ = "scam_classifications"
@@ -547,6 +561,67 @@ class ScamClassification(Base):
     is_current = Column(Boolean, default=True, index=True)
     label = Column(String(40), default="unclassified")
     created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ProcessedMessage(Base):
+    """Durable inbound message dedupe key (concurrency-safe across workers and restarts)."""
+    __tablename__ = "processed_messages"
+    __table_args__ = (
+        UniqueConstraint("channel", "project_id", "external_id", name="uq_processed_message_identity"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    channel = Column(String(30), nullable=False, default="imessage")
+    project_id = Column(String(120), nullable=False, default="")
+    external_id = Column(String(200), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class TrustedSender(Base):
+    """Configurable trusted sender identifiers managed from the authenticated dashboard."""
+    __tablename__ = "trusted_senders"
+    __table_args__ = (
+        UniqueConstraint("normalized_identifier", "platform", "project_id", name="uq_trusted_sender"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    identifier = Column(String(200), nullable=False)
+    normalized_identifier = Column(String(200), nullable=False, index=True)
+    platform = Column(String(30), nullable=False, default="*")
+    project_id = Column(String(120), nullable=False, default="")
+    label = Column(String(200), nullable=True)
+    enabled = Column(Boolean, default=True)
+    created_by = Column(String(120), default="dashboard")
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class MemoryRetentionPolicy(Base):
+    """Single-row runtime override for configurable memory retention (0 days = keep forever)."""
+    __tablename__ = "memory_retention_policies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    message_retention_days = Column(Integer, default=0)
+    fact_retention_days = Column(Integer, default=0)
+    deletion_enabled = Column(Boolean, default=True)
+    updated_by = Column(String(120), default="dashboard")
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class SyntheticSessionMemory(Base):
+    """Durable persona state and remembered facts for an authorized simulation session."""
+    __tablename__ = "synthetic_session_memories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("synthetic_test_sessions.id"), unique=True, nullable=False, index=True)
+    persona_id = Column(Integer, ForeignKey("synthetic_personas.id"), nullable=False, index=True)
+    persona_key = Column(String(120), nullable=True)
+    summary = Column(Text, nullable=True)
+    facts_json = Column(JSON, default=list)
+    state_json = Column(JSON, default=dict)
+    turn_count = Column(Integer, default=0)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
@@ -712,6 +787,357 @@ class DistributionAttribution(Base):
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class OutboxMessage(Base):
+    """Persistent transactional outbox for authorized outbound messages.
+
+    One row is inserted in the same database transaction as the inbound message that
+    caused it. A dispatcher claims queued rows with a lease, sends them with a stable
+    idempotency key, and tracks provider acceptance and delivery receipts. Uncertain
+    delivery outcomes are recorded as 'unknown' and are never retried automatically.
+    """
+    __tablename__ = "outbox_messages"
+    __table_args__ = (
+        # Photon Idempotency-Key is scoped to the Project, so the same key may exist once per project.
+        UniqueConstraint("project_id", "idempotency_key", name="uq_outbox_idempotency_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    provider = Column(String(30), nullable=False, default="photon", index=True)
+    channel = Column(String(30), nullable=False, default="imessage", index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=True, index=True)
+    inbound_message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True, index=True)
+    idempotency_key = Column(String(255), nullable=False, index=True)
+    content_type = Column(String(30), nullable=False, default="text")  # text | attachment
+    payload_json = Column(MutableDict.as_mutable(JSON), default=dict)
+    # queued | pending_approval | submitted | accepted | delivered | failed | cancelled | unknown
+    state = Column(String(30), nullable=False, default="queued", index=True)
+    attempt_count = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=5, nullable=False)
+    next_attempt_at = Column(DateTime, nullable=True, index=True)
+    lease_until = Column(DateTime, nullable=True)
+    provider_message_id = Column(String(200), nullable=True, index=True)
+    response_json = Column(MutableDict.as_mutable(JSON), default=dict)
+    last_error_code = Column(String(80), nullable=True)
+    last_error = Column(Text, nullable=True)
+    explanation = Column(Text, nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)
+    cancelled_by = Column(String(120), nullable=True)
+    approved_by = Column(String(120), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    submitted_at = Column(DateTime, nullable=True)
+    accepted_at = Column(DateTime, nullable=True)
+    delivered_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class AIGenerationJob(Base):
+    """Durable AI reply-generation job, persisted before any provider call.
+
+    One row exists per inbound source message. It is the single owner of provider
+    retries, deadline/unknown outcomes, fallback choice and the safe handoff of the
+    generated draft to the existing outbox. It never sends messages itself.
+    """
+    __tablename__ = "ai_generation_jobs"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "source_message_id", name="uq_ai_generation_source"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(String(80), unique=True, index=True, nullable=False)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=False, index=True)
+    source_message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=False, index=True)
+    # Primary provider requested for this job: modal | legacy | static.
+    provider = Column(String(30), nullable=False, default="modal", index=True)
+    # Provider that actually returned the draft (for example modal, or a verified fallback).
+    actual_provider = Column(String(40), nullable=True)
+    model = Column(String(200), nullable=True)
+    # queued | running | retry_wait | drafted | submitted | operator_review | cancelled | stale
+    state = Column(String(30), nullable=False, default="queued", index=True)
+    # success | confirmed_failure | unknown (None while still in progress)
+    outcome = Column(String(30), nullable=True, index=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=3)
+    lease_until = Column(DateTime, nullable=True)
+    next_attempt_at = Column(DateTime, nullable=True, index=True)
+    attempt_started_at = Column(DateTime, nullable=True)
+    # Set immediately before the HTTP request. A restart after this point is an unknown outcome.
+    request_started_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    drafted_at = Column(DateTime, nullable=True)
+    validated_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    draft_text = Column(Text, nullable=True)
+    draft_source = Column(String(30), nullable=True)  # provider | validation_fallback | static
+    used_fallback = Column(Boolean, nullable=False, default=False)
+    last_error_code = Column(String(80), nullable=True)
+    last_error = Column(Text, nullable=True)
+    operator_reason = Column(String(120), nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+    prompt_tokens = Column(Integer, nullable=True)
+    completion_tokens = Column(Integer, nullable=True)
+    estimated_cost_usd = Column(Float, nullable=True)
+    cost_breakdown_json = Column(MutableDict.as_mutable(JSON), default=dict)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class AIProviderState(Base):
+    """Persistent provider circuit-breaker state and operator budget policy."""
+    __tablename__ = "ai_provider_states"
+
+    id = Column(Integer, primary_key=True, index=True)
+    provider = Column(String(40), unique=True, index=True, nullable=False)
+    # closed | open | half_open
+    circuit_state = Column(String(20), nullable=False, default="closed")
+    consecutive_failures = Column(Integer, nullable=False, default=0)
+    last_success_at = Column(DateTime, nullable=True)
+    last_failure_at = Column(DateTime, nullable=True)
+    last_error_code = Column(String(80), nullable=True)
+    last_latency_ms = Column(Integer, nullable=True)
+    opened_at = Column(DateTime, nullable=True)
+    open_until = Column(DateTime, nullable=True)
+    # Operator override for the Modal soft budget. NULL uses AI_MODAL_SOFT_BUDGET_USD.
+    soft_budget_usd = Column(Float, nullable=True)
+    budget_reset_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ConversationMemoryFact(Base):
+    """Durable, conversation- and project-scoped continuity fact.
+
+    Extends the existing contact-scoped memory without changing existing tables. Every
+    row is tied to exactly one conversation and project so memory cannot cross either
+    boundary. Claims and inferred notes are stored with explicit status labels.
+    """
+    __tablename__ = "conversation_memory_facts"
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id", "fact_key", "fact_text_hash", name="uq_conversation_memory_fact"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=False, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=True, index=True)
+    category = Column(String(40), nullable=False, default="other", index=True)
+    fact_key = Column(String(160), nullable=False, default="other", index=True)
+    fact_text = Column(Text, nullable=False)
+    fact_text_hash = Column(String(64), nullable=False)
+    normalized_text = Column(String(400), nullable=False, default="")
+    # contact_stated | bot_stated | operator_stated | inferred
+    attribution = Column(String(30), nullable=False, default="contact_stated", index=True)
+    # stated | claim | operator_confirmed | inferred | superseded
+    status = Column(String(30), nullable=False, default="stated", index=True)
+    confidence = Column(Float, nullable=False, default=0.6)
+    source_message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True, index=True)
+    source_type = Column(String(40), nullable=False, default="inbound_message")
+    source_timestamp = Column(DateTime, nullable=True, index=True)
+    # Delivery state for outbound/operator facts. NULL for inbound contact statements.
+    delivery_status = Column(String(30), nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ConversationScheduledAction(Base):
+    """Persistent scheduled follow-up or paced action for one conversation/project.
+
+    The existing outbox remains the only delivery path. This row stores why the action
+    exists, when it is due, the source conversation version and its current status.
+    """
+    __tablename__ = "conversation_scheduled_actions"
+    __table_args__ = (
+        UniqueConstraint("project_id", "idempotency_key", name="uq_scheduled_action_idempotency"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    action_id = Column(String(80), unique=True, index=True, nullable=False)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=False, index=True)
+    contact_id = Column(Integer, ForeignKey("contacts.id"), nullable=True, index=True)
+    action_type = Column(String(30), nullable=False, default="follow_up", index=True)
+    reason = Column(Text, nullable=True)
+    message_text = Column(Text, nullable=True)
+    due_at = Column(DateTime, nullable=False, index=True)
+    source_conversation_version = Column(Integer, nullable=False, default=0)
+    source_inbound_message_id = Column(Integer, nullable=True)
+    source_latest_message_id = Column(Integer, nullable=True)
+    # scheduled | queued | submitted | accepted | delivered | failed | unknown |
+    # cancelled | stale | expired
+    status = Column(String(30), nullable=False, default="scheduled", index=True)
+    idempotency_key = Column(String(255), nullable=False, index=True)
+    outbox_id = Column(Integer, ForeignKey("outbox_messages.id"), nullable=True, index=True)
+    cancelled_reason = Column(String(120), nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)
+    created_by = Column(String(120), nullable=True, default="dashboard-operator")
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class RuntimeLease(Base):
+    """Database-backed lease for cross-process coordination and worker leadership.
+
+    Rows are short-lived: a lease is held only while expires_at is in the future and
+    the owner token matches. No in-process lock is relied on for safety.
+    """
+    __tablename__ = "runtime_leases"
+
+    name = Column(String(200), primary_key=True)
+    owner = Column(String(120), nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class PushSubscription(Base):
+    """One opt-in browser/device Web Push subscription for an operator.
+
+    The endpoint and encryption keys are secrets: they are encrypted at rest and never
+    returned by the API. subscription_id is the opaque public identifier.
+    """
+    __tablename__ = "push_subscriptions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    subscription_id = Column(String(80), unique=True, index=True, nullable=False)
+    owner = Column(String(200), nullable=False, default="", index=True)
+    endpoint_hash = Column(String(64), unique=True, index=True, nullable=False)
+    endpoint_encrypted = Column(Text, nullable=True)
+    p256dh_encrypted = Column(Text, nullable=True)
+    auth_encrypted = Column(Text, nullable=True)
+    label = Column(String(120), nullable=False, default="Browser device")
+    user_agent = Column(String(300), nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    last_seen_at = Column(DateTime, default=_utcnow)
+    last_success_at = Column(DateTime, nullable=True)
+    last_failure_at = Column(DateTime, nullable=True)
+    failure_count = Column(Integer, nullable=False, default=0)
+    disabled_at = Column(DateTime, nullable=True)
+    disabled_reason = Column(String(80), nullable=True)
+
+
+class NotificationSettings(Base):
+    """Notification controls for one verified owner. Owner is derived on the server."""
+    __tablename__ = "notification_settings"
+
+    id = Column(Integer, primary_key=True)
+    owner = Column(String(200), nullable=False, default="", unique=True, index=True)
+    master_enabled = Column(Boolean, nullable=False, default=True)
+    event_preferences = Column(MutableDict.as_mutable(JSON), default=dict)
+    silenced_until = Column(DateTime, nullable=True)
+    silenced_indefinitely = Column(Boolean, nullable=False, default=False)
+    silence_started_at = Column(DateTime, nullable=True)
+    silence_reason = Column(String(120), nullable=True)
+    quiet_hours_enabled = Column(Boolean, nullable=False, default=False)
+    quiet_start = Column(String(5), nullable=False, default="22:00")
+    quiet_end = Column(String(5), nullable=False, default="07:00")
+    timezone = Column(String(80), nullable=False, default="UTC")
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    updated_by = Column(String(120), nullable=True)
+
+
+class OperatorAlert(Base):
+    """Owner-scoped dashboard alert history. Alerts are recorded even while silenced."""
+    __tablename__ = "operator_alerts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    alert_id = Column(String(80), unique=True, index=True, nullable=False)
+    owner = Column(String(200), nullable=False, default="", index=True)
+    event_type = Column(String(40), nullable=False, index=True)
+    title = Column(String(160), nullable=False)
+    body = Column(String(300), nullable=False)
+    url = Column(String(200), nullable=False, default="/dashboard/")
+    conversation_id = Column(Integer, nullable=True, index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    dedupe_key = Column(String(200), unique=True, nullable=True)
+    push_status = Column(String(40), nullable=False, default="pending", index=True)
+    push_reason = Column(String(120), nullable=True)
+    push_attempted_at = Column(DateTime, nullable=True)
+    push_claim_token = Column(String(80), nullable=True)
+    push_claim_until = Column(DateTime, nullable=True, index=True)
+    push_success_count = Column(Integer, nullable=False, default=0)
+    push_failure_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    read_at = Column(DateTime, nullable=True, index=True)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class VerificationMessage(Base):
+    """One inbound message classified as verification-like, kept apart from memory/AI.
+
+    The message text stored in ConversationMessage is redacted. Any extracted code is
+    encrypted at rest in this row, with a short retention window and explicit owner
+    access rows. The code is never included in alerts, logs or analytics.
+    """
+    __tablename__ = "verification_messages"
+    __table_args__ = (
+        UniqueConstraint("project_id", "channel", "source_message_id", name="uq_verification_source_message"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    verification_uid = Column(String(80), unique=True, index=True, nullable=False)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    inbound_message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True, index=True)
+    source_message_id = Column(String(200), nullable=True)
+    channel = Column(String(30), nullable=True)
+    # confirmed | suspected | ambiguous
+    classification = Column(String(30), nullable=False, default="suspected", index=True)
+    reason_codes_json = Column(JSON, default=list)
+    review_required = Column(Boolean, nullable=False, default=False, index=True)
+    # pending | reviewed | not_required
+    review_status = Column(String(30), nullable=False, default="not_required")
+    reviewed_by = Column(String(200), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    code_encrypted = Column(Text, nullable=True)
+    # available | expired | no_code | encryption_unavailable
+    code_status = Column(String(30), nullable=False, default="no_code", index=True)
+    code_error = Column(String(80), nullable=True)
+    code_purged_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class VerificationMessageOwner(Base):
+    """Owners authorized to read/reveal one verification record (snapshotted at capture)."""
+    __tablename__ = "verification_message_owners"
+    __table_args__ = (
+        UniqueConstraint("verification_id", "owner", name="uq_verification_owner"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    verification_id = Column(Integer, ForeignKey("verification_messages.id"), nullable=False, index=True)
+    owner = Column(String(200), nullable=False, index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class VerificationAccessLog(Base):
+    """Audit trail for verification capture, denied access, reveal/copy, review and expiry.
+
+    Details never include the code. Rows remain after the code is purged.
+    """
+    __tablename__ = "verification_access_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    verification_id = Column(Integer, ForeignKey("verification_messages.id"), nullable=True, index=True)
+    verification_uid = Column(String(80), nullable=False, default="", index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    owner = Column(String(200), nullable=False, default="system", index=True)
+    actor = Column(String(200), nullable=False, default="system")
+    # captured | expired | revealed | copied | reviewed | access_denied | reveal_expired |
+    # code_unavailable | decrypt_failed
+    action = Column(String(40), nullable=False, index=True)
+    detail = Column(String(300), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
 
 
 class PublicShowcase(Base):

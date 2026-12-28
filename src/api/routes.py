@@ -14,7 +14,6 @@ from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.mutable import MutableDict
 from twilio.twiml.voice_response import VoiceResponse
-from twilio.request_validator import RequestValidator
 
 from ..config import settings
 from ..core import scam_database
@@ -31,12 +30,17 @@ from ..core.rate_limiter import _report_limiter
 
 logger = logging.getLogger("scambot")
 from ..telephony.media_stream import (
-    create_session,
+    claim_authorized_stream_session,
     end_session,
     get_session,
     handle_media_chunk,
     drain_response_queue,
     save_session_transcript,
+)
+from ..telephony.twilio_security import (
+    clean_public_host,
+    validate_twilio_http_request,
+    validate_twilio_websocket_handshake,
 )
 
 router = APIRouter()
@@ -47,26 +51,98 @@ API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 def _validate_twilio_request(request: Request, form_data: dict) -> bool:
-    if not settings.TWILIO_AUTH_TOKEN:
-        # Dev/testing can run without Twilio. Production must reject unsigned webhooks.
-        return settings.ENV != "production"
-    validator = RequestValidator(settings.TWILIO_AUTH_TOKEN)
-    signature = request.headers.get("X-Twilio-Signature", "")
-    if settings.PUBLIC_HOST:
-        url = f"https://{settings.PUBLIC_HOST}{request.url.path}"
-    else:
-        url = str(request.url)
-    form = {k: v for k, v in form_data.items() if isinstance(v, str)}
-    return validator.validate(url, form, signature)
+    """Validate a Twilio HTTP callback against its public URL (query included)."""
+    return validate_twilio_http_request(request, form_data)
+
+
+def _log_ws_security_event(kind: str, detail: str):
+    try:
+        from ..core.security import log_event
+        log_event(kind, "warning", actor="twilio", detail=detail)
+    except Exception:
+        pass
+
+
+async def _reject_ws(websocket: WebSocket, reason: str):
+    _log_ws_security_event("invalid_twilio_signature", reason)
+    try:
+        await websocket.close(code=1008, reason="unauthorized")
+    except Exception:
+        pass
+
+
+def _cleanup_ws_binding(stream_sid: str, websocket: WebSocket, save_transcript: bool = False):
+    if not stream_sid:
+        return
+    session = get_session(stream_sid)
+    if session is not None and _ws_connections.get(stream_sid) is websocket:
+        if save_transcript:
+            try:
+                save_session_transcript(session)
+            except Exception as exc:
+                logger.warning("[WS] Failed to save transcript: %s", type(exc).__name__)
+        end_session(stream_sid)
+    if _ws_connections.get(stream_sid) is websocket:
+        _ws_connections.pop(stream_sid, None)
+
+
+def _claim_stream_token(stream_token: str) -> tuple[Optional[str], Optional[str]]:
+    """Atomically mark a per-call stream token as claimed, returning its CallSid."""
+    if not stream_token:
+        return None, "missing_stream_token"
+    db = SessionLocal()
+    try:
+        record = None
+        records = db.query(CallRecord).order_by(CallRecord.id.desc()).limit(1000).all()
+        token_bytes = stream_token.encode("utf-8")
+        for candidate in records:
+            meta = candidate.metadata_json or {}
+            expected = str(meta.get("stream_token") or "")
+            if expected and secrets.compare_digest(expected.encode("utf-8"), token_bytes):
+                record = candidate
+                break
+        if record is None:
+            return None, "unknown_stream_token"
+        if str(record.status) in (CallStatus.COMPLETED.value, CallStatus.FAILED.value):
+            return None, "call_not_active"
+        meta = dict(record.metadata_json or {})
+        if meta.get("stream_consumed") or meta.get("stream_token_claimed"):
+            return None, "stream_token_already_used"
+        meta["stream_token_claimed"] = True
+        meta["stream_token_claimed_at"] = datetime.now(timezone.utc).isoformat()
+        record.metadata_json = meta
+        db.commit()
+        return record.call_sid, None
+    except Exception as exc:
+        db.rollback()
+        logger.warning("[WS] Stream token claim failed: %s", type(exc).__name__)
+        return None, "token_claim_error"
+    finally:
+        db.close()
 
 
 def _require_api_key(api_key: Optional[str] = None):
+    """Allow a valid API key, or a verified Cloudflare Access browser session."""
+    from ..core import cf_access
+
+    key_valid = bool(settings.API_KEY and api_key and secrets.compare_digest(str(api_key), str(settings.API_KEY)))
     if not settings.API_KEY:
         if settings.ENV == "production":
+            if cf_access.has_verified_access():
+                if cf_access.csrf_required_for_current_request() and not cf_access.csrf_valid_for_current_request():
+                    raise HTTPException(status_code=403, detail="CSRF validation failed")
+                return
             raise HTTPException(status_code=503, detail="API authentication is not configured")
+        if cf_access.csrf_required_for_current_request() and not cf_access.csrf_valid_for_current_request():
+            raise HTTPException(status_code=403, detail="CSRF validation failed")
         return
-    if not api_key or not secrets.compare_digest(str(api_key), str(settings.API_KEY)):
-        raise HTTPException(status_code=403, detail="Invalid API key")
+    if key_valid:
+        return
+    if cf_access.has_verified_access():
+        if cf_access.csrf_required_for_current_request() and not cf_access.csrf_valid_for_current_request():
+            raise HTTPException(status_code=403, detail="CSRF validation failed")
+        return
+    raise HTTPException(status_code=403, detail="Invalid API key")
 
 
 # --- Twilio Webhooks ---
@@ -85,7 +161,8 @@ async def voice_webhook(request: Request):
     try:
         is_scam, confidence, scam_type, db_match = scam_database.detect_scam(db, from_number, "")
 
-        record = scam_database.create_or_update_call_record(db, call_sid, from_number)
+        to_number = str(form.get("To", "") or "")
+        record = scam_database.create_or_update_call_record(db, call_sid, from_number, to_number or None)
         try:
             from ..distribution.attribution import attribute_call
             if attribute_call(db, call_sid, str(form.get("To", "") or "")):
@@ -100,12 +177,15 @@ async def voice_webhook(request: Request):
                 record.metadata_json = {}
             record.metadata_json["scam_type"] = scam_type.value if scam_type else ""
             record.metadata_json["known_scam"] = True
+            record.metadata_json["ai_disclosed"] = True
+            record.metadata_json["recording_consent_notice"] = "hangup_if_no_consent"
             db.commit()
 
             resp = VoiceResponse()
             resp.say(
                 "This number has been identified as a known scam source. "
-                "This call is being recorded for evidence. Please hang up.",
+                "This is an automated AI service. "
+                "This call is being recorded for evidence. If you do not consent, please hang up.",
                 voice="Polly.Joanna",
                 language="en-US",
             )
@@ -113,27 +193,53 @@ async def voice_webhook(request: Request):
             return Response(content=str(resp), media_type="text/xml")
 
         resp = VoiceResponse()
+        if settings.RECORD_CALLS:
+            consent_notice = (
+                "This call is recorded and transcribed for quality and evidence purposes. "
+                "If you do not consent to recording, please hang up now. "
+            )
+            consent_mode = "continue_after_recording_notice"
+        else:
+            consent_notice = (
+                "This call is transcribed for quality and evidence purposes. "
+                "If you do not consent, please hang up now. "
+            )
+            consent_mode = "continue_after_transcription_notice"
         resp.say(
-            "Hello, you are now connected to ScamBot. "
-            "This call is being recorded for quality and evidence purposes. "
-            "Please state your name and reason for calling.",
+            "Hello, you are now connected to PackieAI, an automated AI service. "
+            + consent_notice
+            + "Please state your name and reason for calling.",
             voice="alice",
             language="en-US",
         )
-        resp.pause(length=1)
+        resp.pause(length=2)
 
-        if settings.PUBLIC_HOST:
-            stream_url = f"wss://{settings.PUBLIC_HOST}/telephony/media-stream"
+        host = clean_public_host()
+        if host:
+            stream_token = secrets.token_urlsafe(24)
+            meta = dict(record.metadata_json or {})
+            meta.update({
+                "stream_token": stream_token,
+                "stream_consumed": False,
+                "stream_token_claimed": False,
+                "ai_disclosed": True,
+                "recording_consent_notice": consent_mode,
+            })
+            record.metadata_json = meta
+            db.commit()
+            stream_url = f"wss://{host}/telephony/media-stream/{stream_token}"
             connect = resp.connect()
-            connect.stream(
+            stream = connect.stream(
                 url=stream_url,
                 track="inbound_track",
-                status_callback=f"https://{settings.PUBLIC_HOST}/telephony/stream-status",
+                status_callback=f"https://{host}/telephony/stream-status",
             )
+            stream.parameter(name="from", value=str(from_number or ""))
+            stream.parameter(name="to", value=to_number)
 
         if settings.RECORD_CALLS:
             resp.record(
-                recording_status_callback=f"https://{settings.PUBLIC_HOST}/telephony/recording-status" if settings.PUBLIC_HOST else None,
+                recording_status_callback=f"https://{host}/telephony/recording-status" if host else None,
                 max_length=300,
             )
 
@@ -243,23 +349,81 @@ async def stream_status(request: Request):
 
 @router.websocket("/telephony/media-stream")
 async def websocket_media_stream(websocket: WebSocket):
+    await _run_media_stream_ws(websocket)
+
+
+@router.websocket("/telephony/media-stream/{stream_token}")
+async def websocket_media_stream_token(websocket: WebSocket, stream_token: str):
+    await _run_media_stream_ws(websocket, stream_token=stream_token)
+
+
+async def _run_media_stream_ws(websocket: WebSocket, stream_token: Optional[str] = None):
+    """Authenticate a Twilio Media Streams WebSocket before accept and processing."""
+    if not validate_twilio_websocket_handshake(websocket):
+        await _reject_ws(websocket, "websocket_handshake_signature_invalid")
+        return
+
+    expected_call_sid: Optional[str] = None
+    if stream_token is not None:
+        expected_call_sid, token_reason = _claim_stream_token(stream_token)
+        if expected_call_sid is None:
+            _log_ws_security_event("twilio_stream_rejected", token_reason or "stream_token_rejected")
+            await _reject_ws(websocket, token_reason or "stream_token_rejected")
+            return
+
     await websocket.accept()
     stream_sid: str = ""
     try:
         while True:
             data = await websocket.receive_text()
             msg = json.loads(data)
+            if not isinstance(msg, dict):
+                _log_ws_security_event("twilio_stream_rejected", "invalid_message_shape")
+                _cleanup_ws_binding(stream_sid, websocket)
+                await _reject_ws(websocket, "invalid_message_shape")
+                return
             event = msg.get("event", "")
 
             if event == "start":
-                start = msg.get("start", {})
-                stream_sid = msg.get("streamSid") or start.get("streamSid", "")
-                call_sid = start.get("callSid", "")
-                custom = start.get("customParameters", {}) or {}
-                from_number = custom.get("from", "")
-                to_number = custom.get("to", "")
+                if stream_sid:
+                    _log_ws_security_event("twilio_stream_rejected", "duplicate_start")
+                    _cleanup_ws_binding(stream_sid, websocket, save_transcript=True)
+                    await _reject_ws(websocket, "duplicate_start")
+                    return
+                start = msg.get("start") or {}
+                if not isinstance(start, dict):
+                    start = {}
+                root_stream = str(msg.get("streamSid") or "")
+                start_stream = str(start.get("streamSid") or "")
+                candidate_stream = root_stream or start_stream
+                if root_stream and start_stream and root_stream != start_stream:
+                    _log_ws_security_event("twilio_stream_rejected", "stream_sid_mismatch")
+                    await _reject_ws(websocket, "stream_sid_mismatch")
+                    return
+                call_sid = str(start.get("callSid") or "")
+                custom = start.get("customParameters") or {}
+                if not isinstance(custom, dict):
+                    custom = {}
+                from_number = str(custom.get("from") or "")
+                to_number = str(custom.get("to") or "")
 
-                session = create_session(call_sid, stream_sid, from_number, to_number)
+                session, claim_reason = claim_authorized_stream_session(
+                    call_sid,
+                    candidate_stream,
+                    from_number,
+                    to_number,
+                    expected_call_sid=expected_call_sid,
+                    allow_claimed_token=stream_token is not None,
+                )
+                if session is None:
+                    _log_ws_security_event(
+                        "twilio_stream_rejected",
+                        f"reason={claim_reason} call_sid_present={bool(call_sid)}",
+                    )
+                    await _reject_ws(websocket, claim_reason or "unauthorized_call_session")
+                    return
+
+                stream_sid = session.stream_sid
                 _ws_connections[stream_sid] = websocket
 
                 if settings.RECORD_CALLS:
@@ -272,13 +436,20 @@ async def websocket_media_stream(websocket: WebSocket):
                     await queue_scammer_opener(session)
 
             elif event == "media":
-                if not stream_sid:
-                    continue
-                session = get_session(stream_sid)
-                if not session:
-                    continue
+                session = get_session(stream_sid) if stream_sid else None
+                if not stream_sid or session is None or _ws_connections.get(stream_sid) is not websocket:
+                    _log_ws_security_event("twilio_stream_rejected", "media_before_start")
+                    await _reject_ws(websocket, "media_before_start")
+                    return
+                msg_stream = str(msg.get("streamSid") or "")
+                if msg_stream != stream_sid:
+                    _log_ws_security_event("twilio_stream_rejected", "media_stream_sid_mismatch")
+                    _cleanup_ws_binding(stream_sid, websocket, save_transcript=True)
+                    await _reject_ws(websocket, "media_stream_sid_mismatch")
+                    return
 
-                payload = msg.get("media", {}).get("payload", "")
+                media = msg.get("media") or {}
+                payload = media.get("payload", "") if isinstance(media, dict) else ""
                 if payload:
                     ulaw_data = base64.b64decode(payload)
                     await handle_media_chunk(session, ulaw_data)
@@ -296,22 +467,42 @@ async def websocket_media_stream(websocket: WebSocket):
                                 })
 
             elif event == "stop":
-                session = get_session(stream_sid)
-                if session:
-                    save_session_transcript(session)
-                    end_session(stream_sid)
-                _ws_connections.pop(stream_sid, None)
-                await websocket.close()
+                session = get_session(stream_sid) if stream_sid else None
+                if not session or _ws_connections.get(stream_sid) is not websocket:
+                    _log_ws_security_event("twilio_stream_rejected", "stop_without_session")
+                    await _reject_ws(websocket, "stop_without_session")
+                    return
+                stop = msg.get("stop") or {}
+                if not isinstance(stop, dict):
+                    stop = {}
+                msg_stream = str(msg.get("streamSid") or stop.get("streamSid") or "")
+                if msg_stream and msg_stream != stream_sid:
+                    _log_ws_security_event("twilio_stream_rejected", "stop_stream_sid_mismatch")
+                    _cleanup_ws_binding(stream_sid, websocket, save_transcript=True)
+                    await _reject_ws(websocket, "stop_stream_sid_mismatch")
+                    return
+                stop_call = str(stop.get("callSid") or "")
+                if stop_call and stop_call != session.call_sid:
+                    _log_ws_security_event("twilio_stream_rejected", "stop_call_sid_mismatch")
+                    _cleanup_ws_binding(stream_sid, websocket, save_transcript=True)
+                    await _reject_ws(websocket, "stop_call_sid_mismatch")
+                    return
+                save_session_transcript(session)
+                end_session(stream_sid)
+                if _ws_connections.get(stream_sid) is websocket:
+                    _ws_connections.pop(stream_sid, None)
+                await websocket.close(1000)
                 return
 
     except WebSocketDisconnect:
-        end_session(stream_sid)
-        _ws_connections.pop(stream_sid, None)
+        _cleanup_ws_binding(stream_sid, websocket, save_transcript=bool(stream_sid))
     except Exception as e:
-        logger.error("[WS] Error: %s", e)
-        end_session(stream_sid)
-        _ws_connections.pop(stream_sid, None)
-        await websocket.close()
+        logger.error("[WS] Error: %s", type(e).__name__)
+        _cleanup_ws_binding(stream_sid, websocket, save_transcript=bool(stream_sid))
+        try:
+            await websocket.close(1011)
+        except Exception:
+            pass
 
 
 # --- REST API endpoints ---
@@ -449,7 +640,7 @@ async def export_call_transcript(call_sid: str, api_key: Optional[str] = Depends
             scam_type = record.metadata_json["scam_type"]
 
         lines = [
-            "=== ScamBot Call Transcript ===",
+            "=== PackieAI Call Transcript ===",
             f"Call SID: {record.call_sid}",
             f"From: {record.from_number}",
             f"To: {record.to_number or 'N/A'}",
@@ -466,7 +657,7 @@ async def export_call_transcript(call_sid: str, api_key: Optional[str] = Depends
         ]
         text = "\n".join(lines)
         return Response(content=text, media_type="text/plain", headers={
-            "Content-Disposition": f"attachment; filename=scambot_transcript_{call_sid}.txt"
+            "Content-Disposition": f"attachment; filename=packieai_transcript_{call_sid}.txt"
         })
     finally:
         db.close()
@@ -531,7 +722,7 @@ async def health_check():
         )
     finally:
         db.close()
-    return {"status": "healthy", "service": "ScamBot", "version": "1.0.0", "database": db_status}
+    return {"status": "healthy", "service": "PackieAI", "version": "1.0.0", "database": db_status}
 
 
 @router.get("/api/scam-types")

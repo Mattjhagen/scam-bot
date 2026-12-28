@@ -1,4 +1,4 @@
-"""Live FTC opener test for ScamBot's elderly_cardholder persona.
+"""Live FTC opener test for PackieAI's elderly_cardholder persona.
 
 Calls the REAL generate_reply (Groq-backed LLM) with the elderly_cardholder
 persona against 5 real FTC robocall opener transcripts. Scores each reply for

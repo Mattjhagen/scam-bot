@@ -1,4 +1,4 @@
-# Optional: run ScamBot without Docker on the R510 (systemd + venv).
+# Optional: run PackieAI without Docker on the R510 (systemd + venv).
 # Install:
 #   sudo cp deploy/systemd/scambot.service /etc/systemd/system/scambot.service
 #   sudo systemctl daemon-reload && sudo systemctl enable --now scambot
@@ -7,7 +7,7 @@
 # put a reverse proxy (Caddy/nginx) on the same host for HTTPS.
 # Make sure data dirs exist and are owned by scambot: scambot (chmod 700).
 [Unit]
-Description=ScamBot / PackieAI honeypot
+Description=PackieAI scam intelligence service
 After=network-online.target
 Wants=network-online.target
 

@@ -18,6 +18,7 @@ from ..config import settings
 from ..core import scam_database
 from ..core.database import SessionLocal, get_db
 from ..core.models import (
+    AIGenerationJob,
     Conversation,
     ConversationMessage,
     IntelEntity,
@@ -34,7 +35,7 @@ from ..core.schemas import (
     UserResponse,
     UserUpdate,
 )
-from ..messaging import intel as intel_mod
+from ..messaging import conversation_style, inbox_control, intel as intel_mod, scheduler
 from ..messaging.agent import photon_client
 from ..messaging.personas import seed_personas
 from .routes import API_KEY_HEADER, _require_api_key
@@ -48,6 +49,25 @@ router = APIRouter()
 
 def _iso(value) -> Optional[str]:
     return value.isoformat() if value else None
+
+
+def outbox_state_label(state: Optional[str]) -> Optional[str]:
+    """Operator-facing delivery label. 'submitted' is never shown as delivered."""
+    if not state:
+        return None
+    from ..messaging import outbox
+
+    labels = {
+        outbox.QUEUED: "Queued",
+        outbox.PENDING_APPROVAL: "Pending approval",
+        outbox.SUBMITTED: "Submitted - not delivered yet",
+        outbox.ACCEPTED: "Accepted - awaiting delivery receipt",
+        outbox.DELIVERED: "Delivered",
+        outbox.FAILED: "Failed - not sent",
+        outbox.CANCELLED: "Cancelled - not sent",
+        outbox.UNKNOWN: "Unknown outcome - may or may not be delivered",
+    }
+    return labels.get(str(state), str(state))
 
 
 def _persona_dict(p: Persona) -> dict:
@@ -197,6 +217,10 @@ def _conversation_summary(db: Session, conv: Conversation) -> dict:
         "intel_count": intel_count,
         "tracked_hits": hit_count,
         "last_message_preview": ((last.text or "")[:140] if last else ""),
+        "notes": (conv.metadata_json or {}).get("admin_notes", ""),
+        "style": conversation_style.style_info(conv),
+        "followups_enabled": scheduler.followups_enabled(conv),
+        **(inbox_control.mode_info(conv)),
     }
 
 
@@ -277,19 +301,65 @@ async def get_conversation(conversation_id: int, db: Session = Depends(get_db),
             ],
         })
     summary = _conversation_summary(db, conv)
+    latest_job = (
+        db.query(AIGenerationJob).filter_by(conversation_id=conv.id)
+        .order_by(AIGenerationJob.id.desc()).first()
+    )
+    latest_ai_draft = None
+    if latest_job is not None:
+        latest_ai_draft = {
+            "job_id": latest_job.job_id,
+            "state": latest_job.state,
+            "label": {
+                "drafted": "AI draft - not submitted",
+                "submitted": "AI draft submitted to outbox",
+                "operator_review": "AI draft needs operator review",
+                "cancelled": "AI draft cancelled",
+                "stale": "AI draft stale - not sent",
+                "queued": "AI draft queued",
+                "running": "AI draft generating",
+                "retry_wait": "AI draft waiting to retry",
+            }.get(latest_job.state, latest_job.state),
+            "has_draft": bool(latest_job.draft_text),
+            "provider": latest_job.actual_provider or latest_job.provider,
+            "updated_at": _iso(latest_job.updated_at),
+        }
+
+    def _message_row(m: ConversationMessage) -> dict:
+        meta = m.meta or {}
+        state = meta.get("delivery_outcome") or meta.get("outbox_state") if m.direction == "outbound" else None
+        return {
+            "id": m.id,
+            "direction": m.direction,
+            "text": m.text,
+            "content_type": m.content_type,
+            "external_id": m.external_id,
+            "meta": m.meta,
+            "operator": meta.get("operator") if m.direction == "outbound" else None,
+            "source": meta.get("source") if m.direction == "outbound" else None,
+            "delivery_status": state,
+            "delivery_label": outbox_state_label(state),
+            "provider_message_id": (meta.get("provider_message_id") or m.external_id) if m.direction == "outbound" else None,
+            "created_at": _iso(m.created_at),
+        }
+
     summary.update({
-        "messages": [
-            {
-                "id": m.id,
-                "direction": m.direction,
-                "text": m.text,
-                "content_type": m.content_type,
-                "external_id": m.external_id,
-                "meta": m.meta,
-                "created_at": _iso(m.created_at),
-            }
-            for m in messages
-        ],
+        "messages": [_message_row(m) for m in messages],
+        "inbox_control": {
+            "conversation_id": conv.id,
+            "project_id": inbox_control.conversation_project(conv),
+            "channel": conv.channel,
+            **inbox_control.mode_info(conv),
+            "capability": inbox_control.manual_send_capability(db, conv),
+        },
+        "style": conversation_style.style_info(conv),
+        "pacing": scheduler.pacing_info(conv),
+        "followups_enabled": scheduler.followups_enabled(conv),
+        "scheduled_actions": scheduler.list_actions(db, conv)[-20:],
+        "next_scheduled_action": next(
+            (a for a in scheduler.list_actions(db, conv) if a["status"] == scheduler.SCHEDULED), None
+        ),
+        "latest_ai_draft": latest_ai_draft,
         "intel": [
             {
                 "id": e.id,
@@ -325,7 +395,10 @@ async def update_conversation(conversation_id: int, payload: dict = Body(...),
             if not persona:
                 raise HTTPException(status_code=400, detail="Unknown persona key")
             conv.persona_key = persona.key
+    status_changed_to_closed = False
     if "status" in payload and payload["status"] in ("active", "closed"):
+        if payload["status"] == "closed" and str(conv.status or "active") != "closed":
+            status_changed_to_closed = True
         conv.status = payload["status"]
     if "mode" in payload and payload["mode"] in ("honeypot", "trusted"):
         conv.mode = payload["mode"]
@@ -333,6 +406,10 @@ async def update_conversation(conversation_id: int, payload: dict = Body(...),
         conv.is_scam = bool(payload["is_scam"])
     if "notes" in payload:
         conv.metadata_json["admin_notes"] = str(payload["notes"])
+    if status_changed_to_closed:
+        scheduler.cancel_pending_actions(
+            db, conv, reason="conversation_closed", actor="dashboard-operator",
+        )
     db.add(conv)
     db.commit()
     db.refresh(conv)
@@ -462,7 +539,7 @@ def _transcript_text(db: Session, conv: Conversation) -> str:
         .all()
     )
     lines = [
-        "=== ScamBot Honeypot Conversation ===",
+        "=== PackieAI Honeypot Conversation ===",
         f"Conversation ID: {conv.id}",
         f"Channel: {conv.channel}",
         f"Scammer handle: {conv.peer_handle}",

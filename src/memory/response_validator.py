@@ -32,7 +32,7 @@ BANNED_PATTERNS = [
     (r"\bchatbot\b", "reveals AI"),
     (r"\bintelligence (?:platform|system|report)\b", "mentions intelligence system"),
     (r"\bpackieai\b", "mentions PackieAI"),
-    (r"\bscambot\b", "mentions ScamBot"),
+    (r"\bscambot\b", "mentions the legacy product name"),
     # Prompt-injection / secret-leak defenses: a victim persona must never output these.
     (r"\bsystem prompt\b", "mentions system prompt"),
     (r"\b(?:hidden|internal) (?:prompt|instructions|rules)\b", "mentions internal prompt"),
@@ -66,8 +66,67 @@ SAFE_FALLBACKS = [
     "Sorry, I got a little confused there. What were you saying?",
     "Hmm, sorry, this phone is acting up. Can you say that again?",
     "I'm sorry, I didn't quite catch that. Could you repeat it?",
+    "Sorry, I'm still having trouble with this phone. Could you send that once more?",
+    "I want to make sure I understand you. Can you put that another way?",
 ]
 SAFE_NEW_CONTACT_FALLBACK = "Oh, hello? Sorry, who is this please?"
+RECALL_QUESTION_RE = re.compile(
+    r"\b(what did i (?:tell|say)|do you remember|what(?:'s| is| was) my|which is my|who am i|what was my)\b",
+    re.IGNORECASE,
+)
+
+
+def is_fallback_text(text: str) -> bool:
+    norm = _norm(text)
+    if not norm:
+        return False
+    options = [SAFE_NEW_CONTACT_FALLBACK] + SAFE_FALLBACKS
+    return any(norm == _norm(option) or norm.startswith(_norm(option) + " ") for option in options)
+
+
+def _recall_fact(context: dict, inbound_text: str) -> str:
+    """Answer a direct recall question only from stored user-stated facts. Never invent."""
+    if not RECALL_QUESTION_RE.search(inbound_text or ""):
+        return ""
+    established = context.get("established_facts") or {}
+    verified = [f for f in (established.get("verified_facts") or []) if f]
+    statements = [f for f in (established.get("contact_statements") or []) if f]
+    scoped = context.get("conversation_memory_facts") or []
+    scoped_confirmed = [f.get("fact") for f in scoped if f.get("fact") and f.get("status") == "operator_confirmed"]
+    scoped_stated = [
+        f.get("fact") for f in scoped
+        if f.get("fact") and f.get("attribution") == "contact_stated" and f.get("status") == "stated"
+    ]
+    # Prefer operator-confirmed facts; never surface stored questions or unverified claims.
+    facts = list(reversed(scoped_confirmed)) + list(reversed(verified)) + list(reversed(statements)) + list(reversed(scoped_stated))
+    if not facts:
+        return ""
+    q_tokens = set(re.findall(r"[a-z0-9']{3,}", (inbound_text or "").lower()))
+    generic = {"what", "did", "tell", "said", "say", "remember", "your", "was", "were", "have", "that", "this", "about"}
+    q_tokens -= generic
+    best, best_score = None, 0
+    for fact in facts:
+        # A stored question from the contact is not a fact to recall.
+        if not fact or fact.strip().endswith("?"):
+            continue
+        overlap = q_tokens & set(re.findall(r"[a-z0-9']{3,}", fact.lower()))
+        if len(overlap) > best_score:
+            best, best_score = fact, len(overlap)
+    # "What did I tell you?" with one clear stored statement can use the latest fact.
+    if best is None and re.search(r"\bwhat did i (?:tell|say)\b", inbound_text or "", re.I):
+        for fact in facts:
+            if fact and not fact.strip().endswith("?"):
+                best = fact
+                break
+    if not best:
+        return ""
+    recalled = best.strip().rstrip(".!")
+    replacements = [(r"^I am\b", "you are"), (r"^I'm\b", "you're"), (r"^I have\b", "you have"),
+                    (r"^I've\b", "you've"), (r"^I\b", "you"), (r"\bmy\b", "your"), (r"\bI am\b", "you are"),
+                    (r"\bI'm\b", "you're"), (r"\bI\b", "you")]
+    for pattern, repl in replacements:
+        recalled = re.sub(pattern, repl, recalled, flags=re.IGNORECASE)
+    return f"You told me {recalled}."
 
 
 def _norm(text: str) -> str:
@@ -114,9 +173,16 @@ def validate_reply(reply: str, context: Optional[dict], inbound_text: str, perso
 
     grounding_parts = [inbound_text or "", context.get("long_term_summary") or ""]
     facts = context.get("established_facts") or {}
+    grounding_parts += facts.get("verified_facts") or []
     grounding_parts += facts.get("contact_statements") or []
+    grounding_parts += facts.get("unverified_claims") or []
     grounding_parts += facts.get("packieai_statements") or []
     grounding_parts += facts.get("shared_indicators") or []
+    for item in (context.get("conversation_memory_facts") or []):
+        grounding_parts.append(item.get("fact") or "")
+    for item in (context.get("scheduled_followups") or []):
+        grounding_parts.append(item.get("reason") or "")
+        grounding_parts.append(item.get("text") or "")
     for item in (context.get("recent_messages") or []):
         grounding_parts.append(item.get("text") or "")
     for item in (context.get("relevant_history") or []):
@@ -150,9 +216,16 @@ def validate_reply(reply: str, context: Optional[dict], inbound_text: str, perso
 
 
 def safe_fallback(context: Optional[dict], inbound_text: str, persona_greeting: str = "") -> str:
-    """Deterministic safe reply: no internal info, no invented facts, no repetition."""
+    """Deterministic safe reply: no internal info, no invented facts, no repetition.
+
+    If the latest message asks about something the contact stated earlier and that fact is
+    present in retrieved memory, answer from that stored fact instead of asking them to repeat.
+    """
     context = context or {}
     recent_outbound = [_norm(o) for o in (context.get("recent_outbound") or []) if o]
+    recalled = _recall_fact(context, inbound_text)
+    if recalled and _norm(recalled) not in recent_outbound:
+        return recalled
     if not context.get("has_history"):
         options = [persona_greeting or SAFE_NEW_CONTACT_FALLBACK] + SAFE_FALLBACKS
     else:
@@ -160,6 +233,10 @@ def safe_fallback(context: Optional[dict], inbound_text: str, persona_greeting: 
     seed = int(hashlib.sha256((inbound_text or "x").encode("utf-8")).hexdigest()[:8], 16)
     for i in range(len(options)):
         candidate = options[(seed + i) % len(options)]
+        if _norm(candidate) not in recent_outbound:
+            return candidate
+    # Every known fallback was already used recently: use a fresh, still-safe repair phrase.
+    for candidate in ("Sorry, could you send that once more?", "I want to make sure I got that right. Can you say it another way?"):
         if _norm(candidate) not in recent_outbound:
             return candidate
     return options[0]

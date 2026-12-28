@@ -1,0 +1,4 @@
+# Keep local scam-call recordings out of Git.
+*
+!.gitignore
+!README.md

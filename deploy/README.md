@@ -1,4 +1,4 @@
-# Running ScamBot / PackieAI
+# Running PackieAI
 
 The app is one Python service plus Redis. It runs best on the **Dell R510**
 (your own hardware, no monthly cost). A free cloud VM is the fallback if the

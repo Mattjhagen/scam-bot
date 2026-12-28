@@ -14,7 +14,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from ..core.models import SyntheticPersona, SyntheticTestSession
+from ..core.models import SyntheticPersona, SyntheticSessionMemory, SyntheticTestSession
 from ..integrations import fakeaddressgenerator as fag
 
 SYNTHETIC_LABEL = "SYNTHETIC - NOT REAL DATA"
@@ -152,6 +152,127 @@ def create_persona(db: Session, country: str = "United States", seed: Optional[i
     return row
 
 
+def get_session_memory(db: Session, session: SyntheticTestSession) -> SyntheticSessionMemory:
+    memory = db.query(SyntheticSessionMemory).filter_by(session_id=session.id).first()
+    if memory is None:
+        mem = SyntheticSessionMemory(
+            session_id=session.id,
+            persona_id=session.persona_id,
+            persona_key=f"synthetic:{session.persona_id}",
+            summary=None,
+            facts_json=[],
+            state_json={"synthetic": True, "label": SESSION_LABEL},
+            turn_count=0,
+        )
+        db.add(mem)
+        db.commit()
+        db.refresh(mem)
+        return mem
+    return memory
+
+
+def serialize_session_memory(db: Session, session: SyntheticTestSession) -> dict:
+    memory = get_session_memory(db, session)
+    return {
+        "session_id": session.id,
+        "session_uid": session.session_uid,
+        "persona_id": memory.persona_id,
+        "persona_key": memory.persona_key,
+        "summary": memory.summary,
+        "facts": memory.facts_json or [],
+        "state": memory.state_json or {},
+        "turn_count": memory.turn_count or 0,
+        "updated_at": memory.updated_at.isoformat() if memory.updated_at else None,
+        "is_synthetic": True,
+        "label": SESSION_LABEL,
+    }
+
+
+def append_simulation_message(
+    db: Session, session: SyntheticTestSession, role: str, text: str,
+    persona_key: Optional[str] = None,
+) -> SyntheticSessionMemory:
+    """Append one simulation turn and persist consistent persona state + facts.
+
+    This is an authorized QA/demo simulation only. It never touches real Contact,
+    Conversation, Evidence or Case tables.
+    """
+    role = (role or "user").strip().lower()
+    if role not in ("user", "assistant"):
+        raise SyntheticPersonaError("role must be 'user' or 'assistant'")
+    clean = " ".join((text or "").split())[:2000]
+    if not clean:
+        raise SyntheticPersonaError("text is required")
+    persona = db.query(SyntheticPersona).filter_by(id=session.persona_id).first()
+    if not persona:
+        raise SyntheticPersonaError("Synthetic persona not found for this session")
+    memory = get_session_memory(db, session)
+    messages = list(session.messages_json or [])
+    index = len(messages) + 1
+    messages.append({
+        "index": index, "role": role, "text": clean,
+        "persona_id": persona.id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    session.messages_json = messages
+    session.updated_at = datetime.now(timezone.utc)
+
+    try:
+        from ..memory import contact_memory
+        extracted = (
+            contact_memory.extract_bot_statements(clean, limit=4)
+            if role == "assistant" else contact_memory.extract_statements(clean, limit=3)
+        )
+    except Exception:
+        extracted = []
+    facts = list(memory.facts_json or [])
+    known = {(f.get("role"), (f.get("fact") or "").lower()) for f in facts if isinstance(f, dict)}
+    for fact in extracted:
+        key = (role, fact.lower())
+        if key in known:
+            continue
+        facts.append({
+            "role": role,
+            "fact": fact,
+            "source_message_index": index,
+            "source_text": clean[:200],
+            "persona_id": persona.id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        known.add(key)
+    memory.facts_json = facts[-60:]
+    memory.turn_count = (memory.turn_count or 0) + 1
+    memory.persona_key = persona_key or getattr(persona, "key", None) or f"synthetic:{persona.id}"
+    state = dict(memory.state_json or {})
+    state.update({
+        "synthetic": True,
+        "label": SESSION_LABEL,
+        "display_name": persona.display_name,
+        "persona_uid": persona.persona_uid,
+        "persona_id": persona.id,
+        "conversation_style": persona.conversation_style,
+        "address": persona.address_json or None,
+        "turn_count": memory.turn_count,
+        "last_role": role,
+    })
+    memory.state_json = state
+    lines = [
+        f"Synthetic test session {session.session_uid} with {persona.display_name}.",
+        f"Turns: {memory.turn_count}.",
+    ]
+    user_facts = [f["fact"] for f in facts if f.get("role") == "user"][-6:]
+    bot_facts = [f["fact"] for f in facts if f.get("role") == "assistant"][-6:]
+    if user_facts:
+        lines.append("User said: " + " | ".join(user_facts))
+    if bot_facts:
+        lines.append("Persona said: " + " | ".join(bot_facts))
+    memory.summary = "\n".join(lines)[:3000]
+    memory.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(memory)
+    return memory
+
+
 def reset_persona(db: Session, persona: SyntheticPersona, country: Optional[str] = None, seed: Optional[int] = None, provider_result: Optional[dict] = None) -> SyntheticPersona:
     """Regenerate fictional details while keeping the same persona_uid; clears test session messages."""
     country = (country or persona.country or "United States").strip()[:80]
@@ -172,12 +293,16 @@ def reset_persona(db: Session, persona: SyntheticPersona, country: Optional[str]
     for session in db.query(SyntheticTestSession).filter_by(persona_id=persona.id).all():
         session.messages_json = []
         session.updated_at = datetime.now(timezone.utc)
+    db.query(SyntheticSessionMemory).filter_by(persona_id=persona.id).delete()
     db.commit()
     db.refresh(persona)
     return persona
 
 
 def delete_persona(db: Session, persona: SyntheticPersona) -> None:
+    session_ids = [s.id for s in db.query(SyntheticTestSession).filter_by(persona_id=persona.id).all()]
+    if session_ids:
+        db.query(SyntheticSessionMemory).filter(SyntheticSessionMemory.session_id.in_(session_ids)).delete(synchronize_session=False)
     db.query(SyntheticTestSession).filter_by(persona_id=persona.id).delete()
     db.delete(persona)
     db.commit()
@@ -239,6 +364,7 @@ def serialize_session(session: SyntheticTestSession) -> dict:
         "persona_id": session.persona_id,
         "title": session.title,
         "messages": session.messages_json or [],
+        "memory": None,
         "is_synthetic": True,
         "label": SESSION_LABEL,
         "synthetic_label": session.synthetic_label or SESSION_LABEL,
@@ -254,4 +380,22 @@ def list_personas(db: Session, limit: int = 100, offset: int = 0) -> list[dict]:
 
 def list_sessions(db: Session, limit: int = 100) -> list[dict]:
     rows = db.query(SyntheticTestSession).order_by(SyntheticTestSession.id.desc()).limit(limit).all()
-    return [serialize_session(s) for s in rows]
+    out = []
+    for s in rows:
+        data = serialize_session(s)
+        memory = db.query(SyntheticSessionMemory).filter_by(session_id=s.id).first()
+        if memory:
+            data["memory"] = {
+                "session_id": s.id,
+                "persona_id": memory.persona_id,
+                "persona_key": memory.persona_key,
+                "summary": memory.summary,
+                "facts": memory.facts_json or [],
+                "state": memory.state_json or {},
+                "turn_count": memory.turn_count or 0,
+                "updated_at": memory.updated_at.isoformat() if memory.updated_at else None,
+                "is_synthetic": True,
+                "label": SESSION_LABEL,
+            }
+        out.append(data)
+    return out

@@ -110,7 +110,7 @@ def test_production_root_does_not_list_routes_and_health_hides_errors(client, mo
     monkeypatch.setattr(settings, "ENV", "production")
     root = client.get("/").json()
     assert "endpoints" not in root
-    assert root == {"service": "ScamBot", "status": "running"}
+    assert root == {"service": "PackieAI", "status": "running"}
     monkeypatch.setattr(settings, "ENV", "testing")
 
 

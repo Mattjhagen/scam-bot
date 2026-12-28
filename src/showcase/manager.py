@@ -85,6 +85,11 @@ def _clean_text(value: Optional[str], limit: int) -> str:
     text = str(value or "")
     text = "".join(ch for ch in text if ch in "\n\t" or ord(ch) >= 32)
     text = scrub_phone_numbers(text.strip())
+    try:
+        from ..messaging.verification import redact_free_text
+        text = redact_free_text(text)
+    except Exception:
+        pass
     return text[:limit].strip()
 
 
@@ -237,6 +242,15 @@ def _default_title(db: Session, conv: Conversation) -> str:
     return scrub_phone_numbers(f"{persona} vs {subject}")[:MAX_TITLE_CHARS]
 
 
+def _public_redact(value: str) -> str:
+    cleaned = scrub_phone_numbers(value)
+    try:
+        from ..messaging.verification import redact_free_text
+        return redact_free_text(cleaned)
+    except Exception:
+        return cleaned
+
+
 def serialize_public(row: PublicShowcase) -> dict:
     """Strict public payload. No IDs, handles, IPs, tokens, or phone numbers."""
     published = row.published_at or row.created_at
@@ -249,7 +263,7 @@ def serialize_public(row: PublicShowcase) -> dict:
         "classification": scrub_phone_numbers(row.classification_label or "Unclassified")[:60],
         "category": scrub_phone_numbers(row.scam_category or "")[:80] or None,
         "messages": [
-            {"role": "scammer" if m.get("role") == "scammer" else "persona", "text": scrub_phone_numbers(str(m.get("text") or ""))[:MAX_MESSAGE_CHARS]}
+            {"role": "scammer" if m.get("role") == "scammer" else "persona", "text": _public_redact(str(m.get("text") or ""))[:MAX_MESSAGE_CHARS]}
             for m in (row.messages_json or [])
         ],
         "indicators": [
