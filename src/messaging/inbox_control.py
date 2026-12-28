@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..core.models import Contact, Conversation, ConversationMessage, OutboxMessage
 from ..core.security import log_event
-from . import outbox
+from ..memory import conversation_memory
+from . import outbox, scheduler
 
 logger = logging.getLogger("scambot.inbox")
 
@@ -323,7 +324,11 @@ async def switch_reply_mode(
             conv.metadata_json = meta
             db.add(conv)
         summary = {"cancelled_outbox_ids": [], "already_submitted": [], "unknown_outbox_ids": [], "notes": []}
+        cancelled_scheduled = []
         if target == MANUAL:
+            # Cancel scheduled first so queued follow-up rows keep the manual_mode reason.
+            cancelled_scheduled = scheduler.cancel_pending_actions(db, conv, reason="manual_mode", actor=actor)
+            summary["cancelled_scheduled_action_ids"] = cancelled_scheduled
             canceled = _cancel_unsent_ai_replies(db, conv, actor)
             summary.update(canceled)
             if canceled["cancelled_outbox_ids"]:
@@ -340,11 +345,16 @@ async def switch_reply_mode(
                     f"{len(canceled['unknown_outbox_ids'])} automated message(s) have an unknown delivery outcome "
                     "and may still be delivered. They are not retried automatically."
                 )
+            if cancelled_scheduled:
+                summary["notes"].append(
+                    f"{len(cancelled_scheduled)} scheduled follow-up(s) were cancelled before sending."
+                )
             if not summary["notes"]:
                 summary["notes"].append(
                     "Automated replies are paused for this conversation. Inbound messages are still recorded."
                 )
         else:
+            summary["cancelled_scheduled_action_ids"] = cancelled_scheduled
             summary["notes"].append(
                 "No automatic reply was sent. The next inbound message will receive an AI reply."
             )
@@ -521,6 +531,25 @@ async def send_manual_message(
         fresh = db.query(OutboxMessage).filter_by(id=row_id).first()
         if fresh is None:
             raise InboxControlError(500, "Outbox record is missing after send.")
+        # Include the operator message in conversation-scoped memory with its real delivery state.
+        try:
+            fresh_message = db.query(ConversationMessage).filter_by(id=message.id).first()
+            if fresh_message is not None:
+                current_meta = dict(fresh_message.meta or {})
+                current_meta["outbox_state"] = fresh.state
+                current_meta["delivery_outcome"] = fresh.state
+                current_meta["sent"] = fresh.state in outbox.SENT_STATES
+                if fresh.provider_message_id:
+                    current_meta["provider_message_id"] = fresh.provider_message_id
+                fresh_message.meta = current_meta
+                conversation_memory.record_message(
+                    db, conv, fresh_message,
+                    contact_id=contact.id if contact is not None else None,
+                    attribution=conversation_memory.OPERATOR_STATED, commit=False,
+                )
+                db.flush()
+        except Exception as exc:
+            logger.warning("[INBOX] Could not store operator message in conversation memory: %s", type(exc).__name__)
         result = _manual_result(db, conv, fresh, duplicate=False, message_id=message.id)
         _audit(
             "manual_message_sent", actor,

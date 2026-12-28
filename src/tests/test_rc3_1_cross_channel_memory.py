@@ -232,7 +232,8 @@ def test_existing_duplicate_channel_contacts_are_consolidated(client):
 def test_only_verified_phone_identity_merges_across_platforms():
     project = _project()
     phone = _handle()
-    username = "user_" + uuid.uuid4().hex[:10]
+    # Long, clearly non-phone handle: short alphanumeric strings can look like vanity phone numbers.
+    username = "telegram_user_" + uuid.uuid4().hex + uuid.uuid4().hex
     db = SessionLocal()
     try:
         first = contact_memory.get_or_create_contact(db, "imessage", phone, project_id=project)

@@ -26,12 +26,14 @@ from .api.memory_routes import router as memory_router
 from .api.voice_console_routes import router as voice_console_router
 from .api.outbox_routes import router as outbox_router
 from .api.inbox_routes import router as inbox_router
+from .api.ai_routes import router as ai_router
 from .core.cf_access import cloudflare_access_middleware
 from .core.log_redaction import install_log_redaction
 from .core.security import security_middleware
 from .messaging.personas import seed_personas
-from .messaging.agent import resume_pending_webhook_events
-from .messaging import outbox
+from .messaging.agent import resume_pending_webhook_events, resume_pending_generation_jobs
+from .messaging import outbox, scheduler
+from .ai import provider_manager
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
@@ -64,15 +66,33 @@ async def lifespan(app: FastAPI):
         logger.info("[STARTUP] Outbox recovery: %s", outbox.recover_outbox(clear_leases=True))
     except Exception as exc:
         logger.warning("[STARTUP] Outbox recovery failed: %s", type(exc).__name__)
+    # AI generation jobs: hold uncertain in-flight calls for review, then resume
+    # queued/due/drafted jobs. Never retries an unknown generation automatically.
+    try:
+        logger.info("[STARTUP] AI generation recovery: %s", provider_manager.recover_generation_jobs())
+    except Exception as exc:
+        logger.warning("[STARTUP] AI generation recovery failed: %s", type(exc).__name__)
+    # Scheduled follow-ups: sync linked statuses from the outbox. Never resend unknown outcomes.
+    try:
+        logger.info("[STARTUP] Scheduled follow-up recovery: %s", scheduler.recover_scheduled_actions())
+    except Exception as exc:
+        logger.warning("[STARTUP] Scheduled follow-up recovery failed: %s", type(exc).__name__)
     # Resume message webhook events accepted but not finished before a crash/restart.
     resume_task = asyncio.create_task(resume_pending_webhook_events())
+    resume_jobs_task = asyncio.create_task(resume_pending_generation_jobs())
     outbox_task = None
     if getattr(settings, "OUTBOX_ENABLED", True) and getattr(settings, "OUTBOX_WORKER_ENABLED", True):
         outbox_task = asyncio.create_task(outbox.outbox_worker_loop())
+    generation_task = None
+    if getattr(settings, "AI_GENERATION_WORKER_ENABLED", True):
+        generation_task = asyncio.create_task(provider_manager.generation_worker_loop())
+    scheduler_task = None
+    if getattr(settings, "FOLLOWUP_WORKER_ENABLED", True):
+        scheduler_task = asyncio.create_task(scheduler.scheduler_worker_loop())
     try:
         yield
     finally:
-        for task in (resume_task, outbox_task):
+        for task in (resume_task, resume_jobs_task, outbox_task, generation_task, scheduler_task):
             if task is None:
                 continue
             if not task.done():
@@ -130,6 +150,7 @@ app.include_router(contact_router)
 app.include_router(memory_router)
 app.include_router(outbox_router)
 app.include_router(inbox_router)
+app.include_router(ai_router)
 app.include_router(voice_console_router)
 app.include_router(settings_router)
 app.include_router(synthetic_router)

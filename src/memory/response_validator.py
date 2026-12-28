@@ -91,8 +91,14 @@ def _recall_fact(context: dict, inbound_text: str) -> str:
     established = context.get("established_facts") or {}
     verified = [f for f in (established.get("verified_facts") or []) if f]
     statements = [f for f in (established.get("contact_statements") or []) if f]
+    scoped = context.get("conversation_memory_facts") or []
+    scoped_confirmed = [f.get("fact") for f in scoped if f.get("fact") and f.get("status") == "operator_confirmed"]
+    scoped_stated = [
+        f.get("fact") for f in scoped
+        if f.get("fact") and f.get("attribution") == "contact_stated" and f.get("status") == "stated"
+    ]
     # Prefer operator-confirmed facts; never surface stored questions or unverified claims.
-    facts = list(reversed(verified)) + list(reversed(statements))
+    facts = list(reversed(scoped_confirmed)) + list(reversed(verified)) + list(reversed(statements)) + list(reversed(scoped_stated))
     if not facts:
         return ""
     q_tokens = set(re.findall(r"[a-z0-9']{3,}", (inbound_text or "").lower()))
@@ -172,6 +178,11 @@ def validate_reply(reply: str, context: Optional[dict], inbound_text: str, perso
     grounding_parts += facts.get("unverified_claims") or []
     grounding_parts += facts.get("packieai_statements") or []
     grounding_parts += facts.get("shared_indicators") or []
+    for item in (context.get("conversation_memory_facts") or []):
+        grounding_parts.append(item.get("fact") or "")
+    for item in (context.get("scheduled_followups") or []):
+        grounding_parts.append(item.get("reason") or "")
+        grounding_parts.append(item.get("text") or "")
     for item in (context.get("recent_messages") or []):
         grounding_parts.append(item.get("text") or "")
     for item in (context.get("relevant_history") or []):

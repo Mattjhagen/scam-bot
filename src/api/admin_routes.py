@@ -18,6 +18,7 @@ from ..config import settings
 from ..core import scam_database
 from ..core.database import SessionLocal, get_db
 from ..core.models import (
+    AIGenerationJob,
     Conversation,
     ConversationMessage,
     IntelEntity,
@@ -34,7 +35,7 @@ from ..core.schemas import (
     UserResponse,
     UserUpdate,
 )
-from ..messaging import inbox_control, intel as intel_mod
+from ..messaging import conversation_style, inbox_control, intel as intel_mod, scheduler
 from ..messaging.agent import photon_client
 from ..messaging.personas import seed_personas
 from .routes import API_KEY_HEADER, _require_api_key
@@ -217,6 +218,8 @@ def _conversation_summary(db: Session, conv: Conversation) -> dict:
         "tracked_hits": hit_count,
         "last_message_preview": ((last.text or "")[:140] if last else ""),
         "notes": (conv.metadata_json or {}).get("admin_notes", ""),
+        "style": conversation_style.style_info(conv),
+        "followups_enabled": scheduler.followups_enabled(conv),
         **(inbox_control.mode_info(conv)),
     }
 
@@ -298,6 +301,29 @@ async def get_conversation(conversation_id: int, db: Session = Depends(get_db),
             ],
         })
     summary = _conversation_summary(db, conv)
+    latest_job = (
+        db.query(AIGenerationJob).filter_by(conversation_id=conv.id)
+        .order_by(AIGenerationJob.id.desc()).first()
+    )
+    latest_ai_draft = None
+    if latest_job is not None:
+        latest_ai_draft = {
+            "job_id": latest_job.job_id,
+            "state": latest_job.state,
+            "label": {
+                "drafted": "AI draft - not submitted",
+                "submitted": "AI draft submitted to outbox",
+                "operator_review": "AI draft needs operator review",
+                "cancelled": "AI draft cancelled",
+                "stale": "AI draft stale - not sent",
+                "queued": "AI draft queued",
+                "running": "AI draft generating",
+                "retry_wait": "AI draft waiting to retry",
+            }.get(latest_job.state, latest_job.state),
+            "has_draft": bool(latest_job.draft_text),
+            "provider": latest_job.actual_provider or latest_job.provider,
+            "updated_at": _iso(latest_job.updated_at),
+        }
 
     def _message_row(m: ConversationMessage) -> dict:
         meta = m.meta or {}
@@ -326,6 +352,14 @@ async def get_conversation(conversation_id: int, db: Session = Depends(get_db),
             **inbox_control.mode_info(conv),
             "capability": inbox_control.manual_send_capability(db, conv),
         },
+        "style": conversation_style.style_info(conv),
+        "pacing": scheduler.pacing_info(conv),
+        "followups_enabled": scheduler.followups_enabled(conv),
+        "scheduled_actions": scheduler.list_actions(db, conv)[-20:],
+        "next_scheduled_action": next(
+            (a for a in scheduler.list_actions(db, conv) if a["status"] == scheduler.SCHEDULED), None
+        ),
+        "latest_ai_draft": latest_ai_draft,
         "intel": [
             {
                 "id": e.id,
@@ -361,7 +395,10 @@ async def update_conversation(conversation_id: int, payload: dict = Body(...),
             if not persona:
                 raise HTTPException(status_code=400, detail="Unknown persona key")
             conv.persona_key = persona.key
+    status_changed_to_closed = False
     if "status" in payload and payload["status"] in ("active", "closed"):
+        if payload["status"] == "closed" and str(conv.status or "active") != "closed":
+            status_changed_to_closed = True
         conv.status = payload["status"]
     if "mode" in payload and payload["mode"] in ("honeypot", "trusted"):
         conv.mode = payload["mode"]
@@ -369,6 +406,10 @@ async def update_conversation(conversation_id: int, payload: dict = Body(...),
         conv.is_scam = bool(payload["is_scam"])
     if "notes" in payload:
         conv.metadata_json["admin_notes"] = str(payload["notes"])
+    if status_changed_to_closed:
+        scheduler.cancel_pending_actions(
+            db, conv, reason="conversation_closed", actor="dashboard-operator",
+        )
     db.add(conv)
     db.commit()
     db.refresh(conv)

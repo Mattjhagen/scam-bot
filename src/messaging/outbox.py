@@ -218,6 +218,16 @@ def _sync_outbound_message(db: Session, row: OutboxMessage) -> None:
         m["provider_message_id"] = row.provider_message_id
         message.external_id = row.provider_message_id
     message.meta = m
+    try:
+        from ..memory import conversation_memory
+        conversation_memory.update_delivery_status_for_message(db, message.id, row.state)
+    except Exception:
+        pass
+    try:
+        from . import scheduler
+        scheduler.sync_from_outbox(db, row)
+    except Exception:
+        pass
 
 
 def _backoff_seconds(attempt: int) -> float:
@@ -412,6 +422,34 @@ async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Option
                 db.commit()
                 db.refresh(row)
                 logger.info("[OUTBOX] id=%s cancelled: conversation %s is in Manual mode", row.id, row.conversation_id)
+                return serialize(row)
+        # Provider messaging rules: never attempt WhatsApp Business free-form text outside
+        # the 24-hour customer service window, even after a retry/restart or direct dispatch.
+        if str(row.channel or "").strip().lower() == "whatsapp_business" and row.conversation_id:
+            from .inbox_control import whatsapp_window_status
+
+            conversation = db.query(Conversation).filter_by(id=row.conversation_id).first()
+            window = whatsapp_window_status(db, conversation) if conversation is not None else {"open": False}
+            if not window.get("open"):
+                now = _utcnow()
+                row.cancelled_at = now
+                row.cancelled_by = "provider_window"
+                row.lease_until = None
+                row.next_attempt_at = None
+                row.attempt_count = max(0, int(row.attempt_count or 0) - 1)
+                row.last_error_code = "WHATSAPP_WINDOW_CLOSED"
+                row.last_error = "WhatsApp Business 24-hour customer service window is closed"
+                row.explanation = (
+                    "Cancelled before sending: WhatsApp Business only allows free-form text within "
+                    "24 hours of the contact's last inbound message. Wait for the contact to message again."
+                )
+                _record_transition(
+                    row, CANCELLED, "WhatsApp Business window closed; message not attempted", actor="system",
+                )
+                _sync_outbound_message(db, row)
+                db.commit()
+                db.refresh(row)
+                logger.info("[OUTBOX] id=%s cancelled: WhatsApp Business window closed", row.id)
                 return serialize(row)
         if client is None:
             from . import agent as agent_module  # lazy: agent imports outbox at runtime

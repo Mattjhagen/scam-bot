@@ -12,8 +12,12 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..core.models import Contact, ContactMemory, Conversation, ConversationMessage, MemoryFact, MemorySummarySegment
-from .contact_memory import _aware, contact_conversations, get_memory
+from ..core.models import (
+    Contact, ContactMemory, Conversation, ConversationMessage, ConversationScheduledAction,
+    MemoryFact, MemorySummarySegment,
+)
+from . import conversation_memory
+from .contact_memory import _aware, contact_conversations, get_memory, recorded_project
 
 STOPWORDS = {
     "the", "and", "for", "that", "this", "with", "you", "your", "are", "was", "have", "has", "had",
@@ -75,6 +79,29 @@ def _delivery_note(item: dict) -> str:
     return notes.get(state, f" [delivery {state}]")
 
 
+def memory_scope_conversations(db: Session, contact: Contact, conversation: Optional[Conversation] = None) -> list[Conversation]:
+    """Conversations allowed for memory and history in the current thread.
+
+    Without a conversation, existing contact-scoped behaviour is kept. With a
+    conversation, only that conversation and linked channels for the same verified
+    contact inside the same project are allowed. A different conversation on the same
+    channel (for example another space) never shares history or memory.
+    """
+    convs = contact_conversations(db, contact)
+    if conversation is None:
+        return convs
+    project = recorded_project(conversation.metadata_json)
+    scoped = []
+    for conv in convs:
+        if recorded_project(conv.metadata_json) != project:
+            continue
+        if conv.id == conversation.id or (conv.channel or "").lower() != (conversation.channel or "").lower():
+            scoped.append(conv)
+    if conversation.id not in {c.id for c in scoped}:
+        scoped.append(conversation)
+    return scoped
+
+
 def retrieve_context(
     db: Session,
     contact: Contact,
@@ -84,8 +111,8 @@ def retrieve_context(
     now: Optional[datetime] = None,
     before_message_id: Optional[int] = None,
 ) -> dict:
-    """Retrieve contact-scoped short-term, long-term and relevant historical context."""
-    convs = contact_conversations(db, contact)
+    """Retrieve scoped short-term, long-term and relevant historical context."""
+    convs = memory_scope_conversations(db, contact, conversation)
     conv_ids = [c.id for c in convs]
     memory = get_memory(db, contact)
     messages: list[ConversationMessage] = []
@@ -154,6 +181,17 @@ def retrieve_context(
         db.query(MemoryFact).filter_by(contact_id=contact.id)
         .order_by(MemoryFact.updated_at.desc(), MemoryFact.id.desc()).all()
     )
+    if conversation is not None:
+        allowed_message_ids = {m.id for m in messages}
+        facts = [
+            f for f in facts
+            if f.source_message_id is None or f.source_message_id in allowed_message_ids
+        ]
+
+    # Strictly conversation- and project-scoped continuity facts (new RC4 store).
+    scoped_facts = conversation_memory.retrieve_facts(
+        db, conversation, current_text or "", exclude_message_id=None, now=current_dt,
+    )
 
     # Relevant facts across the full fact history (not only the newest summary slice).
     relevant_facts: list[dict] = []
@@ -190,6 +228,10 @@ def retrieve_context(
                 seg_scored.append((len(overlap), seg))
         seg_scored.sort(key=lambda x: (x[0], x[1].id), reverse=True)
         for score, seg in seg_scored[:3]:
+            if conversation is not None:
+                allowed_seg_ids = {m.id for m in messages}
+                if seg.start_message_id not in allowed_seg_ids or seg.end_message_id not in allowed_seg_ids:
+                    continue
             relevant_segments.append({
                 "start_message_id": seg.start_message_id, "end_message_id": seg.end_message_id,
                 "summary": (seg.summary or "")[:600],
@@ -212,8 +254,27 @@ def retrieve_context(
     bot_facts = list(reversed(_unique("packieai_statement", 10)))
     indicators = list(reversed(_unique("shared_indicator", 8)))
 
-    # Unresolved topics from before this message
-    unresolved = [u for u in (memory.unresolved_topics or []) if isinstance(u, dict)]
+    # Unresolved topics from before this message. When a conversation is supplied, the
+    # contact-level summary and unresolved list can include another same-channel thread,
+    # so build a scoped summary from the filtered facts instead.
+    unresolved = [] if conversation is not None else [u for u in (memory.unresolved_topics or []) if isinstance(u, dict)]
+    if conversation is not None:
+        summary_lines = [
+            f"Conversation {conversation.id} on {conversation.channel}. Messages: {len(messages)}.",
+        ]
+        if verified_facts:
+            summary_lines.append("Verified facts (operator-confirmed): " + " | ".join(verified_facts))
+        if contact_facts:
+            summary_lines.append("Contact has said (user-stated, not verified): " + " | ".join(contact_facts))
+        if bot_facts:
+            summary_lines.append("You (PackieAI victim persona) have said: " + " | ".join(bot_facts))
+        if unverified_claims:
+            summary_lines.append("Unverified claims / assumptions (not confirmed): " + " | ".join(unverified_claims))
+        if indicators:
+            summary_lines.append("Shared indicators: " + " | ".join(indicators))
+        scoped_summary = "\n".join(summary_lines)
+    else:
+        scoped_summary = memory.long_term_summary
 
     # Outgoing messages with failed/unknown/cancelled delivery are kept in history but are not
     # presented as things the AI already said and the contact saw.
@@ -228,6 +289,25 @@ def retrieve_context(
         raw_actions = conversation.metadata_json.get("scheduled_actions") or []
         if isinstance(raw_actions, list):
             scheduled_actions = [a for a in raw_actions if isinstance(a, dict)][:5]
+    scheduled_followups = []
+    if conversation is not None:
+        conv_project = recorded_project(conversation.metadata_json)
+        followup_rows = (
+            db.query(ConversationScheduledAction)
+            .filter_by(conversation_id=conversation.id, project_id=conv_project)
+            .filter(ConversationScheduledAction.status.in_(("scheduled", "queued")))
+            .order_by(ConversationScheduledAction.due_at.asc())
+            .limit(5).all()
+        )
+        for row in followup_rows:
+            due = _aware(row.due_at)
+            scheduled_followups.append({
+                "action_id": row.action_id,
+                "reason": row.reason,
+                "due_at": due.astimezone(timezone.utc).isoformat() if due else None,
+                "status": row.status,
+                "text": (row.message_text or "")[:240],
+            })
     conversation_state = {
         "mode": getattr(conversation, "mode", None) if conversation is not None else None,
         "status": getattr(conversation, "status", None) if conversation is not None else None,
@@ -249,9 +329,11 @@ def retrieve_context(
         "latest_inbound": (current_text or "")[:400],
         "conversation_state": conversation_state,
         "scheduled_actions": scheduled_actions,
+        "scheduled_followups": scheduled_followups,
+        "conversation_memory_facts": scoped_facts,
         "last_exchange": last_exchange,
         "recent_messages": [_message_item(m) for m in recent_msgs],
-        "long_term_summary": memory.long_term_summary,
+        "long_term_summary": scoped_summary,
         "established_facts": {
             "verified_facts": verified_facts,
             "contact_statements": contact_facts,
@@ -295,6 +377,18 @@ def build_memory_prompt(context: dict) -> str:
         parts.append("Operator-recorded scheduled actions (do not invent or change these):\n" + "\n".join(lines))
     else:
         parts.append("Operator-recorded scheduled actions: none.")
+    followups = context.get("scheduled_followups") or []
+    if followups:
+        flines = []
+        for item in followups[:5]:
+            flines.append(
+                f"- {item.get('reason') or 'follow-up'} due at {item.get('due_at') or 'unspecified'} "
+                f"({item.get('status') or 'scheduled'}): {(item.get('text') or '')[:160]}"
+            )
+        parts.append("Actually scheduled follow-ups (only these may be mentioned as a planned return):\n" + "\n".join(flines))
+    else:
+        parts.append("Actually scheduled follow-ups: none. Do not promise to come back or contact them later at a specific time.")
+    parts.append(conversation_memory.build_prompt_block(context.get("conversation_memory_facts") or []))
     if not context.get("has_history"):
         parts.append("This is a new contact. You have not spoken to them before. Introduce yourself naturally in character.")
         return "\n".join(parts)
@@ -378,12 +472,18 @@ def build_memory_prompt(context: dict) -> str:
         )
     parts.append(
         "Messages are ordered oldest to newest. Answer the latest inbound message directly, stay on its topic, "
-        "and do not change subject or reply to an earlier message. Distinguish verified facts from unverified claims, "
-        "what they stated (user-stated), and your own assumptions or persona statements. "
+        "and do not change subject or reply to an earlier message. If the latest message asks several questions, "
+        "address the important ones first. Recall an older subject only when it is relevant, without repeating facts "
+        "unnaturally. Avoid repetitive questions, random statements and unsolicited photos. "
+        "Distinguish verified facts from unverified claims, what they stated (user-stated), inferred guesses, and your "
+        "own assumptions or persona statements. Claims are claims, not verified truth. "
         "The conversation may include operator manual messages and automated messages with delivery status. "
         "Messages marked FAILED, cancelled, queued or delivery UNKNOWN were not confirmed as seen; "
         "do not assume the contact received or read them. "
         "If you are not sure about something, ask a simple question instead of inventing an answer. "
+        "Do not invent a memory when retrieval finds nothing. Do not promise a specific return time unless a "
+        "scheduled follow-up is listed. Do not claim an activity occurred unless the conversation, memory or "
+        "configured synthetic persona context supports it. "
         "Do not repeat a previous fallback or reply when a grounded answer is available."
     )
     return "\n".join(parts)[:3600]

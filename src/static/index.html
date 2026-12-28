@@ -1669,6 +1669,22 @@
             </div>
             <p class="muted" id="ai-test-result"></p>
         </div>
+        <div class="card" id="ai-provider-manager">
+            <div class="spread"><h2>AI Provider Manager</h2><button class="btn btn-sm btn-ghost" onclick="loadAiProviderHealth()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Modal is the primary provider. Groq and Ollama stay disabled until they are verified. Status comes from recorded attempts only; no live probe is sent, so the GPU is not woken. Modal billing is authoritative; all cost values here are estimates.</p>
+            <div class="chips" id="ai-health-chips"><span class="chip">Loading provider health...</span></div>
+            <div class="form-row" style="margin-top:12px">
+                <label>Modal soft spending threshold (USD estimate; 0 disables). New Modal jobs stop when the estimated spend reaches this threshold.</label>
+                <div class="row">
+                    <input type="number" id="ai-soft-budget" min="0" step="0.01" placeholder="For example: 10">
+                    <button class="btn btn-sm" onclick="saveAiBudget()">Save threshold</button>
+                    <button class="btn btn-sm btn-ghost" onclick="resetAiSpend()">Reset spend counter</button>
+                </div>
+            </div>
+            <p class="muted" id="ai-budget-note"></p>
+            <h3 style="margin-top:14px">Recent generation jobs</h3>
+            <table><thead><tr><th>Job</th><th>Conversation</th><th>Provider</th><th>State</th><th>Outcome</th><th>Attempts</th><th>Latency</th><th>Estimated cost</th><th>Review reason</th></tr></thead><tbody id="ai-jobs-body"><tr><td colspan="9" class="empty-state">Loading...</td></tr></tbody></table>
+        </div>
     </div>
 
     <!-- Setup -->
@@ -3281,6 +3297,91 @@ async function deleteAi(id) {
     try {
         await api('/api/settings/ai/' + id, { method: 'DELETE' });
         showToast('AI provider deleted'); loadSettings();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --- AI provider manager: health, queue, latency, estimated usage, budget and jobs ---
+async function loadAiProviderHealth() {
+    const chips = document.getElementById('ai-health-chips');
+    const tbody = document.getElementById('ai-jobs-body');
+    try {
+        const data = await api('/api/ai/providers/health');
+        const providers = data.providers || [];
+        const queue = data.queue || {};
+        const latency = data.latency || {};
+        const usage = data.estimated_usage || {};
+        const budget = data.budget || {};
+        const parts = providers.map(p => {
+            const tone = (p.status === 'healthy') ? 'badge-safe' : ((p.status === 'degraded' || p.status === 'half_open' || p.status === 'circuit_open') ? 'badge-high' : 'badge-muted');
+            const detail = p.provider === 'modal'
+                ? (p.configured ? 'configured' : 'not configured') + ', live probe: off'
+                : (p.approved ? 'approved' : 'not approved') + ', disabled';
+            return '<span class="chip">' + esc(p.provider) + ': <b class="' + tone + '">' + esc(p.status || 'unknown') + '</b> (' + esc(detail) + ')</span>';
+        });
+        parts.push('<span class="chip">Queue depth: <b>' + esc(String(queue.depth == null ? '0' : queue.depth)) + '</b> (awaiting handoff ' + esc(String(queue.awaiting_handoff == null ? '0' : queue.awaiting_handoff)) + ', review ' + esc(String(queue.needs_operator_review == null ? '0' : queue.needs_operator_review)) + ')</span>');
+        const lastLatency = latency.last_ms == null ? 'not tracked' : latency.last_ms + ' ms';
+        const avgLatency = latency.avg_ms == null ? 'not tracked' : latency.avg_ms + ' ms';
+        parts.push('<span class="chip">Latency: last <b>' + esc(lastLatency) + '</b>, avg <b>' + esc(avgLatency) + '</b></span>');
+        const cost = usage.cost_usd_estimate == null ? 'estimate unavailable' : '$' + Number(usage.cost_usd_estimate).toFixed(4);
+        parts.push('<span class="chip">Estimated Modal usage: <b>' + esc(cost) + '</b> (estimate only; Modal billing is authoritative)</span>');
+        chips.innerHTML = parts.join('');
+        const threshold = budget.soft_budget_usd == null ? 0 : budget.soft_budget_usd;
+        if (document.activeElement !== document.getElementById('ai-soft-budget')) {
+            document.getElementById('ai-soft-budget').value = threshold;
+        }
+        const remaining = budget.remaining_usd == null ? 'disabled' : '$' + Number(budget.remaining_usd).toFixed(4);
+        document.getElementById('ai-budget-note').textContent = 'Estimated spend: $' + Number(budget.estimated_spend_usd || 0).toFixed(4) +
+            '. Threshold: ' + (threshold > 0 ? '$' + Number(threshold).toFixed(2) : 'disabled') +
+            '. Remaining estimate: ' + remaining + '. New Modal jobs allowed: ' + (budget.modal_new_jobs_allowed ? 'yes' : 'no') +
+            '. Threshold source: ' + (budget.threshold_source || 'environment') + '. ' + (budget.note || '');
+        const jobs = data.recent_jobs || [];
+        tbody.innerHTML = jobs.length ? jobs.map(j => '<tr>' +
+            '<td><code>' + esc(j.job_id.slice(0, 16)) + '</code></td>' +
+            '<td>' + esc(String(j.conversation_id)) + '</td>' +
+            '<td>' + esc(j.actual_provider || j.provider) + (j.used_fallback ? ' <span class="badge badge-muted">fallback</span>' : '') + '</td>' +
+            '<td>' + esc(j.state) + '</td>' +
+            '<td>' + esc(j.outcome || '-') + '</td>' +
+            '<td>' + esc(String(j.attempt_count)) + '/' + esc(String(j.max_attempts)) + '</td>' +
+            '<td>' + (j.latency_ms == null ? '-' : esc(String(j.latency_ms)) + ' ms') + '</td>' +
+            '<td>' + (j.estimated_cost_usd == null ? 'n/a' : '$' + Number(j.estimated_cost_usd).toFixed(4) + ' (est.)') + '</td>' +
+            '<td>' + esc(j.operator_reason || j.last_error_code || '-') +
+            (j.state === 'operator_review' ? ' <button class="btn btn-sm btn-ghost" onclick="retryAiJob(\'' + esc(j.job_id) + '\')">Retry</button>' : '') + '</td></tr>').join('')
+            : '<tr><td colspan="9" class="empty-state">No generation jobs recorded yet.</td></tr>';
+    } catch (err) {
+        chips.innerHTML = '<span class="chip">Provider health failed: ' + esc(err.message) + '</span>';
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">' + esc(err.message) + '</td></tr>';
+    }
+}
+
+async function saveAiBudget() {
+    const raw = document.getElementById('ai-soft-budget').value;
+    const value = Number(raw);
+    if (raw === '' || !Number.isFinite(value) || value < 0) {
+        showToast('Enter a threshold of 0 or more', 'error');
+        return;
+    }
+    try {
+        await api('/api/ai/providers/modal/budget', { method: 'POST', body: JSON.stringify({ soft_budget_usd: value }) });
+        showToast('Modal soft spending threshold saved');
+        loadAiProviderHealth();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function resetAiSpend() {
+    if (!(await confirmAction('Reset the estimated Modal spend counter for the threshold check? This does not change Modal billing.'))) return;
+    try {
+        await api('/api/ai/providers/modal/budget', { method: 'POST', body: JSON.stringify({ reset_usage: true }) });
+        showToast('Estimated spend counter reset');
+        loadAiProviderHealth();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function retryAiJob(jobId) {
+    if (!(await confirmAction('Queue this job again? It is generated once and still must pass AI-mode and stale-draft checks before sending.'))) return;
+    try {
+        await api('/api/ai/jobs/' + encodeURIComponent(jobId) + '/retry', { method: 'POST' });
+        showToast('Job queued again');
+        loadAiProviderHealth();
     } catch (err) { showToast(err.message, 'error'); }
 }
 
@@ -5122,13 +5223,15 @@ async function selectConversation(id) {
             api('/api/conversations/' + id),
             api('/api/personas').catch(function () { return { items: [] }; }),
             api('/api/showcase?conversation_id=' + id).catch(function () { return { items: [] }; }),
-            api('/api/evidence?conversation_id=' + id + '&limit=50').catch(function () { return { items: [], total: 0 }; })
+            api('/api/evidence?conversation_id=' + id + '&limit=50').catch(function () { return { items: [], total: 0 }; }),
+            api('/api/inbox/conversations/' + id + '/memory').catch(function () { return { facts: [] }; })
         ]);
         const conv = results[0];
         const personasRaw = results[1];
         const personas = Array.isArray(personasRaw) ? personasRaw : (personasRaw.items || []);
         const showcase = (results[2].items && results[2].items[0]) || null;
         const evidence = results[3] || { items: [], total: 0 };
+        const memory = results[4] || { facts: [] };
         let contact = null;
         try {
             const list = await api('/api/contacts?q=' + encodeURIComponent(conv.peer_handle || ''));
@@ -5138,7 +5241,7 @@ async function selectConversation(id) {
             });
             if (match) contact = await api('/api/contacts/' + match.id);
         } catch (e) { /* contact profile is optional */ }
-        PACKIE.inbox.detail = { conv: conv, personas: personas, showcase: showcase, evidence: evidence, contact: contact };
+        PACKIE.inbox.detail = { conv: conv, personas: personas, showcase: showcase, evidence: evidence, contact: contact, memory: memory };
         renderThread();
         renderContext();
     } catch (err) {
@@ -5282,6 +5385,39 @@ function renderContext() {
     const ev = d.evidence || { items: [], total: 0 };
     const evCount = ev.total !== undefined ? ev.total : (ev.items || []).length;
     const sc = d.showcase;
+    const styleInfo = c.style || { style: 'balanced', available: ['balanced', 'outgoing', 'reserved'] };
+    const styleLabels = { balanced: 'Balanced', outgoing: 'More outgoing and talkative', reserved: 'More reserved and concise' };
+    const styleOpts = (styleInfo.available || ['balanced', 'outgoing', 'reserved']).map(function (k) {
+        return '<option value="' + esc(k) + '"' + (k === styleInfo.style ? ' selected' : '') + '>' + esc(styleLabels[k] || k) + '</option>';
+    }).join('');
+    const pacing = c.pacing || {};
+    const actions = c.scheduled_actions || [];
+    const nextAction = c.next_scheduled_action;
+    const draft = c.latest_ai_draft;
+    const draftInfo = draft ? (inboxDeliveryInfo(draft.state) || { label: draft.label || draft.state, cls: 'st-muted' }) : null;
+    const memFacts = (d.memory && d.memory.facts) || [];
+    const actionRows = actions.length ? actions.slice().reverse().map(function (a) {
+        const st = inboxDeliveryInfo(a.status) || { label: a.status_label || a.status, cls: 'st-muted' };
+        const cancelBtn = (a.status === 'scheduled' || a.status === 'queued')
+            ? ' <button class="btn btn-sm btn-ghost" type="button" onclick="cancelScheduledAction(' + c.id + ',\'' + esc(a.action_id) + '\')">Cancel</button>' : '';
+        return '<div class="ctx-kv" style="align-items:flex-start"><span class="k">' + esc(a.due_at ? fmtDate(a.due_at) : 'no due time') + '</span><span class="v"><span class="msg-status ' + st.cls + '">' + esc(st.label) + '</span> ' + esc(a.reason || '') + '<div class="muted" style="margin-top:2px">' + esc((a.text || '').slice(0, 160)) + '</div>' + cancelBtn + '</span></div>';
+    }).join('') : '<div class="muted">No scheduled actions.</div>';
+    const nextActionHtml = nextAction
+        ? '<div class="ctx-kv"><span class="k">Next</span><span class="v">' + esc(fmtDate(nextAction.due_at)) + ' · ' + esc(nextAction.reason || 'follow-up') + '</span></div><div class="muted" style="margin-bottom:6px">' + esc((nextAction.text || '').slice(0, 200)) + '</div><div class="ctx-actions"><button class="btn btn-sm btn-ghost" type="button" onclick="cancelScheduledAction(' + c.id + ',\'' + esc(nextAction.action_id) + '\')">Cancel next scheduled action</button></div>'
+        : '<div class="muted">No follow-up is scheduled. The AI must not promise a return time.</div>';
+    const draftHtml = draft
+        ? '<div class="ctx-kv"><span class="k">Latest AI draft</span><span class="v"><span class="msg-status ' + draftInfo.cls + '">' + esc(draftInfo.label) + '</span></span></div>'
+        : '<div class="muted">No AI draft recorded for this conversation.</div>';
+    const factRows = memFacts.length ? memFacts.map(function (f) {
+        const st = inboxDeliveryInfo(f.status === 'claim' ? 'unknown' : (f.status === 'superseded' ? 'cancelled' : f.status));
+        const stLabel = f.status === 'claim' ? 'Claim - not truth' : (f.status === 'inferred' ? 'Inferred - guess' : (f.status === 'operator_confirmed' ? 'Operator confirmed' : (f.status === 'superseded' ? 'Superseded old fact' : (f.status === 'stated' ? 'Stated - not verified' : f.status))));
+        const stCls = f.status === 'claim' || f.status === 'inferred' ? 'st-warn' : (f.status === 'superseded' ? 'st-muted' : (f.status === 'operator_confirmed' ? 'st-ok' : 'st-muted'));
+        const delivery = f.delivery_status ? ' · delivery ' + f.delivery_status : '';
+        const buttons = f.is_active
+            ? '<div class="ctx-actions" style="margin-top:3px"><button class="btn btn-sm btn-ghost" type="button" onclick="correctMemoryFact(' + c.id + ',' + f.id + ',\'confirm\')">Confirm</button> <button class="btn btn-sm btn-ghost" type="button" onclick="correctMemoryFact(' + c.id + ',' + f.id + ',\'edit\')">Edit</button> <button class="btn btn-sm btn-ghost" type="button" onclick="deleteMemoryFact(' + c.id + ',' + f.id + ')">Remove</button></div>'
+            : '';
+        return '<div style="margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border)"><div class="muted">' + esc(f.category || 'other') + ' · ' + esc(f.attribution || '') + ' · conf ' + esc(String(f.confidence)) + ' · msg ' + esc(String(f.source_message_id || 'none')) + ' · ' + esc((f.source_timestamp || '').slice(0, 10)) + esc(delivery) + '</div><div><span class="msg-status ' + stCls + '">' + esc(stLabel) + '</span></div><div style="margin-top:2px">' + esc(f.fact || '') + '</div>' + buttons + '</div>';
+    }).join('') : '<div class="muted">No conversation-scoped facts saved yet. Retrieval will not invent a memory.</div>';
     ctx.innerHTML =
         '<div class="ctx-section">' +
             '<h4>Risk assessment</h4>' +
@@ -5316,6 +5452,36 @@ function renderContext() {
             '<div class="ctx-actions" style="margin-top:8px"><button class="btn btn-sm btn-ghost" type="button" onclick="showTab(\'vault\')">Open evidence vault</button></div>' +
         '</div>' +
         '<div class="ctx-section">' +
+            '<h4>Continuity controls</h4>' +
+            '<div class="ctx-kv"><span class="k">Reply mode</span><span class="v">' + (c.reply_mode === 'manual' ? 'Manual (AI replies paused)' : 'AI (automatic replies)') + '</span></div>' +
+            '<div style="margin-top:8px"><label class="muted" for="thread-style">Conversation style</label><div class="row" style="gap:6px"><select id="thread-style" aria-label="Conversation style" style="flex:1;min-width:0">' + styleOpts + '</select><button class="btn btn-sm btn-ghost" type="button" onclick="saveConversationStyle(' + c.id + ')">Apply</button></div></div>' +
+            '<div class="muted" style="margin-top:6px">Style changes tone and length only. It never changes facts or safety rules.</div>' +
+            draftHtml +
+            '<div style="margin-top:10px"><div class="row" style="justify-content:space-between;gap:6px"><b>Next scheduled action</b><button class="btn btn-sm btn-ghost" type="button" onclick="toggleFollowups(' + c.id + ',' + (c.followups_enabled ? 'false' : 'true') + ')">' + (c.followups_enabled ? 'Disable follow-ups' : 'Enable follow-ups') + '</button></div>' + nextActionHtml + '</div>' +
+            '<details style="margin-top:8px"><summary class="muted">Schedule a follow-up (fictional test or operator-authored)</summary>' +
+                '<div class="row" style="gap:6px;margin-top:6px"><input type="datetime-local" class="field" id="followup-due" aria-label="Follow-up due time" style="flex:1;min-width:120px"></div>' +
+                '<input type="text" class="field" id="followup-reason" placeholder="Reason (required)" aria-label="Follow-up reason" style="margin-top:6px;width:100%;box-sizing:border-box">' +
+                '<textarea id="followup-text" placeholder="Follow-up message text (required)" aria-label="Follow-up text" style="margin-top:6px"></textarea>' +
+                '<div class="row" style="margin-top:6px"><button class="btn btn-sm btn-ghost" type="button" onclick="scheduleFollowup(' + c.id + ')">Schedule follow-up</button></div>' +
+            '</details>' +
+            '<details style="margin-top:8px"><summary class="muted">Pacing and availability</summary>' +
+                '<div class="row" style="gap:6px;margin-top:6px"><input type="number" step="0.1" min="0" class="field" id="pacing-delay-min" value="' + esc(String(pacing.reply_delay_min != null ? pacing.reply_delay_min : 3)) + '" aria-label="Reply delay minimum seconds" style="flex:1;min-width:70px"><input type="number" step="0.1" min="0" class="field" id="pacing-delay-max" value="' + esc(String(pacing.reply_delay_max != null ? pacing.reply_delay_max : 20)) + '" aria-label="Reply delay maximum seconds" style="flex:1;min-width:70px"></div>' +
+                '<div class="muted">Reply delay range in seconds (min, max).</div>' +
+                '<div class="row" style="gap:6px;margin-top:6px"><input type="number" step="0.01" min="0" max="1" class="field" id="pacing-long-chance" value="' + esc(String(pacing.long_break_chance != null ? pacing.long_break_chance : 0)) + '" aria-label="Long break chance" style="flex:1;min-width:70px"><input type="number" step="1" min="0" class="field" id="pacing-long-min" value="' + esc(String(pacing.long_break_min != null ? pacing.long_break_min : 240)) + '" aria-label="Long break minimum seconds" style="flex:1;min-width:70px"><input type="number" step="1" min="0" class="field" id="pacing-long-max" value="' + esc(String(pacing.long_break_max != null ? pacing.long_break_max : 600)) + '" aria-label="Long break maximum seconds" style="flex:1;min-width:70px"></div>' +
+                '<div class="muted">Occasional longer break: chance 0-1, then min/max seconds.</div>' +
+                '<div class="row" style="gap:6px;margin-top:6px"><label class="muted"><input type="checkbox" id="pacing-avail-enabled"' + (pacing.availability_enabled ? ' checked' : '') + '> Availability window</label></div>' +
+                '<div class="row" style="gap:6px;margin-top:4px"><input type="text" class="field" id="pacing-avail-start" value="' + esc(pacing.availability_start || '08:00') + '" aria-label="Availability start HH:MM" style="flex:1;min-width:60px"><input type="text" class="field" id="pacing-avail-end" value="' + esc(pacing.availability_end || '22:00') + '" aria-label="Availability end HH:MM" style="flex:1;min-width:60px"><input type="text" class="field" id="pacing-timezone" value="' + esc(pacing.timezone || 'UTC') + '" aria-label="Time zone" style="flex:1;min-width:90px"></div>' +
+                '<div class="muted">Availability start/end and IANA time zone, for example UTC or America/New_York.</div>' +
+                '<div class="row" style="margin-top:6px;gap:6px"><button class="btn btn-sm btn-ghost" type="button" onclick="saveConversationPacing(' + c.id + ')">Save pacing</button><button class="btn btn-sm btn-ghost" type="button" onclick="resetConversationPacing(' + c.id + ')">Reset to deployment defaults</button></div>' +
+            '</details>' +
+            '<div style="margin-top:10px"><b>Scheduled and sent actions</b><div class="muted" style="margin-bottom:4px">Scheduled and submitted are not delivered. Failed means not sent.</div>' + actionRows + '</div>' +
+        '</div>' +
+        '<div class="ctx-section">' +
+            '<h4>Conversation memory</h4>' +
+            '<div class="muted" style="margin-bottom:6px">Facts are isolated to this conversation and project. Claims are not truth and inferred notes are guesses. Source message, time, confidence and delivery status are kept.</div>' +
+            factRows +
+        '</div>' +
+        '<div class="ctx-section">' +
             '<h4>Administrative controls</h4>' +
             '<div class="row" style="gap:6px;margin-bottom:8px">' +
                 '<select id="thread-mode" aria-label="Conversation mode" style="flex:1;min-width:0"><option value="honeypot"' + ((c.mode || 'honeypot') === 'honeypot' ? ' selected' : '') + '>honeypot</option><option value="trusted"' + (c.mode === 'trusted' ? ' selected' : '') + '>trusted / test</option></select>' +
@@ -5341,7 +5507,10 @@ function inboxDeliveryInfo(state) {
         delivered: { label: 'Delivered', cls: 'st-ok' },
         failed: { label: 'Failed - not sent', cls: 'st-bad' },
         cancelled: { label: 'Cancelled - not sent', cls: 'st-muted' },
-        unknown: { label: 'Unknown outcome - may or may not be delivered', cls: 'st-bad' }
+        unknown: { label: 'Unknown outcome - may or may not be delivered', cls: 'st-bad' },
+        scheduled: { label: 'Scheduled - not sent yet', cls: 'st-muted' },
+        stale: { label: 'Stale - cancelled, not sent', cls: 'st-muted' },
+        expired: { label: 'Expired - provider window closed', cls: 'st-bad' }
     };
     return map[state] || { label: String(state), cls: 'st-muted' };
 }
@@ -5398,6 +5567,11 @@ function inboxComposerHtml(c, surface) {
 }
 
 async function setReplyMode(id, mode, surface) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateConnectivity();
+        showToast('You are offline. Reply mode was not changed.', 'error');
+        return;
+    }
     if (PACKIE.inbox.sending['mode:' + id]) return;
     PACKIE.inbox.sending['mode:' + id] = true;
     try {
@@ -5420,6 +5594,104 @@ async function setReplyMode(id, mode, surface) {
     }
 }
 
+async function saveConversationStyle(id) {
+    const sel = document.getElementById('thread-style');
+    if (!sel) return;
+    try {
+        await api('/api/inbox/conversations/' + id + '/style', { method: 'POST', body: JSON.stringify({ style: sel.value }) });
+        showToast('Conversation style set to ' + sel.value);
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not change style: ' + err.message, 'error'); }
+}
+
+async function saveConversationPacing(id) {
+    function val(el) { return el && el.value !== '' ? Number(el.value) : 0; }
+    const payload = {
+        reply_delay_min: val(document.getElementById('pacing-delay-min')),
+        reply_delay_max: val(document.getElementById('pacing-delay-max')),
+        long_break_chance: val(document.getElementById('pacing-long-chance')),
+        long_break_min: val(document.getElementById('pacing-long-min')),
+        long_break_max: val(document.getElementById('pacing-long-max')),
+        availability_enabled: !!(document.getElementById('pacing-avail-enabled') || {}).checked,
+        availability_start: (document.getElementById('pacing-avail-start') || {}).value || '08:00',
+        availability_end: (document.getElementById('pacing-avail-end') || {}).value || '22:00',
+        timezone: (document.getElementById('pacing-timezone') || {}).value || 'UTC'
+    };
+    try {
+        await api('/api/inbox/conversations/' + id + '/pacing', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Pacing saved for this conversation');
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not save pacing: ' + err.message, 'error'); }
+}
+
+async function resetConversationPacing(id) {
+    try {
+        await api('/api/inbox/conversations/' + id + '/pacing', { method: 'POST', body: JSON.stringify({ reset: true }) });
+        showToast('Pacing reset to deployment defaults');
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not reset pacing: ' + err.message, 'error'); }
+}
+
+async function toggleFollowups(id, enabled) {
+    try {
+        await api('/api/inbox/conversations/' + id + '/followups/settings', { method: 'POST', body: JSON.stringify({ enabled: !!enabled }) });
+        showToast(enabled ? 'Proactive follow-ups enabled' : 'Proactive follow-ups disabled');
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not change follow-ups: ' + err.message, 'error'); }
+}
+
+async function cancelScheduledAction(id, actionId) {
+    if (!(await confirmAction('Cancel this scheduled follow-up? It will not be sent.', { title: 'Cancel scheduled follow-up', confirmLabel: 'Cancel follow-up' }))) return;
+    try {
+        await api('/api/inbox/conversations/' + id + '/followups/' + encodeURIComponent(actionId) + '/cancel', { method: 'POST', body: JSON.stringify({}) });
+        showToast('Scheduled follow-up cancelled');
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not cancel follow-up: ' + err.message, 'error'); }
+}
+
+async function scheduleFollowup(id) {
+    const dueEl = document.getElementById('followup-due');
+    const reasonEl = document.getElementById('followup-reason');
+    const textEl = document.getElementById('followup-text');
+    const dueRaw = dueEl ? dueEl.value : '';
+    const reason = reasonEl ? reasonEl.value.trim() : '';
+    const text = textEl ? textEl.value.trim() : '';
+    if (!dueRaw || !reason || !text) { showToast('Due time, reason and message text are required', 'error'); return; }
+    let dueIso;
+    try { dueIso = new Date(dueRaw).toISOString(); } catch (e) { showToast('Due time is not valid', 'error'); return; }
+    try {
+        await api('/api/inbox/conversations/' + id + '/followups', { method: 'POST', body: JSON.stringify({ due_at: dueIso, reason: reason, text: text }) });
+        showToast('Follow-up scheduled. It will be rechecked before send.');
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not schedule follow-up: ' + err.message, 'error'); }
+}
+
+async function correctMemoryFact(id, factId, mode) {
+    const body = { status: 'operator_confirmed', reviewer: 'dashboard-operator' };
+    if (mode === 'edit') {
+        const next = prompt('Correct this memory fact. It will be marked operator-confirmed.');
+        if (next === null) return;
+        if (!next.trim()) { showToast('Fact text is required', 'error'); return; }
+        body.text = next.trim();
+    } else if (!(await confirmAction('Mark this memory fact as confirmed by the operator?', { title: 'Confirm memory fact', confirmLabel: 'Confirm fact', danger: false }))) {
+        return;
+    }
+    try {
+        await api('/api/inbox/conversations/' + id + '/memory/facts/' + factId, { method: 'PATCH', body: JSON.stringify(body) });
+        showToast('Conversation memory updated');
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not update memory: ' + err.message, 'error'); }
+}
+
+async function deleteMemoryFact(id, factId) {
+    if (!(await confirmAction('Remove this memory fact from this conversation? This cannot be undone.', { title: 'Remove memory fact', confirmLabel: 'Remove fact' }))) return;
+    try {
+        await api('/api/inbox/conversations/' + id + '/memory/facts/' + factId, { method: 'DELETE' });
+        showToast('Conversation memory fact removed');
+        await reloadSelectedConversation(id);
+    } catch (err) { showToast('Could not remove memory: ' + err.message, 'error'); }
+}
+
 async function sendManualMessage(id, surface) {
     const p = surface === 'modal' ? 'modal' : 'thread';
     const ta = document.getElementById(p + '-manual-text');
@@ -5428,6 +5700,12 @@ async function sendManualMessage(id, surface) {
     const statusEl = document.getElementById(p + '-send-status');
     const text = (ta && ta.value ? ta.value : '').trim();
     if (errEl) errEl.textContent = '';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateConnectivity();
+        if (errEl) errEl.textContent = 'You are offline. Nothing was sent. Your draft is kept; press Send again after you reconnect.';
+        showToast('You are offline. Nothing was sent.', 'error');
+        return;
+    }
     if (!text) {
         if (errEl) errEl.textContent = 'Message text is required.';
         return;

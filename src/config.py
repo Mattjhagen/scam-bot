@@ -102,6 +102,22 @@ class _Settings:
         self.REPLY_DELAY_MIN = float(os.getenv("REPLY_DELAY_MIN", "3"))
         self.REPLY_DELAY_MAX = float(os.getenv("REPLY_DELAY_MAX", "20"))
         self.REPLY_TYPING_CPS = float(os.getenv("REPLY_TYPING_CPS", "14"))
+        # Optional occasional longer pause. Default 0 keeps normal typing-delay bounds.
+        self.REPLY_LONG_BREAK_CHANCE = float(os.getenv("REPLY_LONG_BREAK_CHANCE", "0"))
+        self.REPLY_LONG_BREAK_MIN = float(os.getenv("REPLY_LONG_BREAK_MIN", "240"))
+        self.REPLY_LONG_BREAK_MAX = float(os.getenv("REPLY_LONG_BREAK_MAX", "600"))
+        # Operator-configurable availability window for scheduled follow-ups (and pacing).
+        # Default disabled preserves existing immediate reply behaviour. Days use Monday=0.
+        self.REPLY_AVAILABILITY_ENABLED = os.getenv("REPLY_AVAILABILITY_ENABLED", "false").lower() == "true"
+        self.REPLY_AVAILABILITY_START = os.getenv("REPLY_AVAILABILITY_START", "08:00")
+        self.REPLY_AVAILABILITY_END = os.getenv("REPLY_AVAILABILITY_END", "22:00")
+        self.REPLY_AVAILABILITY_TIMEZONE = os.getenv("REPLY_AVAILABILITY_TIMEZONE", "UTC")
+        self.REPLY_AVAILABILITY_DAYS = os.getenv("REPLY_AVAILABILITY_DAYS", "0,1,2,3,4,5,6")
+        # Durable scheduled follow-ups use the existing outbox. Operators can disable them.
+        self.FOLLOWUPS_ENABLED = os.getenv("FOLLOWUPS_ENABLED", "true").lower() == "true"
+        self.FOLLOWUP_WORKER_ENABLED = os.getenv("FOLLOWUP_WORKER_ENABLED", "true").lower() == "true"
+        self.FOLLOWUP_POLL_SECONDS = float(os.getenv("FOLLOWUP_POLL_SECONDS", "10"))
+        self.FOLLOWUP_BATCH_SIZE = int(os.getenv("FOLLOWUP_BATCH_SIZE", "25"))
         # Public base URL for tracked links (falls back to https://PUBLIC_HOST).
         # Set this to a separate neutral domain so links do not expose the PackieAI host.
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
@@ -225,8 +241,49 @@ class _Settings:
         self.TWILIO_API_KEY_SECRET = os.getenv("TWILIO_API_KEY_SECRET", "").strip()
         self.TWILIO_TWIML_APP_SID = os.getenv("TWILIO_TWIML_APP_SID", "").strip()
 
-        # Environment
+        # --- RC4 AI provider manager (Modal OpenAI-compatible primary provider) ---
+        # Endpoint and model are server-side settings. Copy their values from Addendum 9
+        # into the deployment secret/config store; never put credentials in the dashboard.
+        self.AI_MODAL_BASE_URL = os.getenv("AI_MODAL_BASE_URL", "").strip()
+        self.AI_MODAL_MODEL = os.getenv("AI_MODAL_MODEL", "").strip()
+        self.AI_MODAL_VLLM_API_KEY = os.getenv("AI_MODAL_VLLM_API_KEY", "").strip()
+        self.AI_MODAL_PROXY_TOKEN_ID = os.getenv("AI_MODAL_PROXY_TOKEN_ID", "").strip()
+        self.AI_MODAL_PROXY_TOKEN_SECRET = os.getenv("AI_MODAL_PROXY_TOKEN_SECRET", "").strip()
+        # Comma-separated extra HTTPS hosts allowed for 303 continuation redirects.
+        # The initial endpoint host is always allowed. Wildcards like *.modal.run are accepted.
+        self.AI_MODAL_ALLOWED_REDIRECT_HOSTS = os.getenv("AI_MODAL_ALLOWED_REDIRECT_HOSTS", "").strip()
+        self.AI_MODAL_MAX_REDIRECTS = int(os.getenv("AI_MODAL_MAX_REDIRECTS", "3"))
+        # Client deadline for one continuation attempt. 300 seconds is the testing start; it
+        # does not cover a 25-minute GPU scheduling delay. A timeout is an unknown outcome.
+        self.AI_MODAL_DEADLINE_SECONDS = float(os.getenv("AI_MODAL_DEADLINE_SECONDS", "300"))
+        self.AI_MODAL_MAX_ATTEMPTS = int(os.getenv("AI_MODAL_MAX_ATTEMPTS", "3"))
+        self.AI_MODAL_BACKOFF_BASE_SECONDS = float(os.getenv("AI_MODAL_BACKOFF_BASE_SECONDS", "2"))
+        self.AI_MODAL_BACKOFF_MAX_SECONDS = float(os.getenv("AI_MODAL_BACKOFF_MAX_SECONDS", "30"))
+        self.AI_MODAL_CIRCUIT_FAILURE_THRESHOLD = int(os.getenv("AI_MODAL_CIRCUIT_FAILURE_THRESHOLD", "3"))
+        self.AI_MODAL_CIRCUIT_OPEN_SECONDS = float(os.getenv("AI_MODAL_CIRCUIT_OPEN_SECONDS", "60"))
+        # Soft spending threshold in USD. 0 disables the check. Modal billing is authoritative;
+        # application cost values are estimates only.
+        self.AI_MODAL_SOFT_BUDGET_USD = float(os.getenv("AI_MODAL_SOFT_BUDGET_USD", "0"))
+        self.AI_MODAL_GPU_USD_PER_SECOND = float(os.getenv("AI_MODAL_GPU_USD_PER_SECOND", "0"))
+        self.AI_MODAL_CPU_USD_PER_SECOND = float(os.getenv("AI_MODAL_CPU_USD_PER_SECOND", "0"))
+        self.AI_MODAL_MEMORY_USD_PER_GB_SECOND = float(os.getenv("AI_MODAL_MEMORY_USD_PER_GB_SECOND", "0"))
+        self.AI_MODAL_STARTUP_USD_PER_SECOND = float(os.getenv("AI_MODAL_STARTUP_USD_PER_SECOND", "0"))
+        self.AI_MODAL_INPUT_USD_PER_1M_TOKENS = float(os.getenv("AI_MODAL_INPUT_USD_PER_1M_TOKENS", "0"))
+        self.AI_MODAL_OUTPUT_USD_PER_1M_TOKENS = float(os.getenv("AI_MODAL_OUTPUT_USD_PER_1M_TOKENS", "0"))
+        self.AI_MODAL_QUEUE_USD_PER_SECOND = float(os.getenv("AI_MODAL_QUEUE_USD_PER_SECOND", "0"))
+        # Groq and Ollama adapters are defined but disabled until verified.
+        self.AI_FALLBACK_GROQ_ENABLED = os.getenv("AI_FALLBACK_GROQ_ENABLED", "false").lower() == "true"
+        self.AI_FALLBACK_OLLAMA_ENABLED = os.getenv("AI_FALLBACK_OLLAMA_ENABLED", "false").lower() == "true"
+        self.AI_GENERATION_WORKER_ENABLED = os.getenv("AI_GENERATION_WORKER_ENABLED", "true").lower() == "true"
+        self.AI_GENERATION_POLL_SECONDS = float(os.getenv("AI_GENERATION_POLL_SECONDS", "5"))
+        self.AI_GENERATION_BATCH_SIZE = int(os.getenv("AI_GENERATION_BATCH_SIZE", "10"))
+        # When Modal is not configured at all, development/testing keeps the old generation path.
+        # Production defaults to strict Modal-only and holds jobs for operator review.
         self.ENV = os.getenv("ENV", "development")
+        _legacy = os.getenv("AI_LEGACY_GENERATION_ENABLED", "").strip().lower()
+        self.AI_LEGACY_GENERATION_ENABLED = (
+            _legacy == "true" if _legacy else self.ENV in ("testing", "test", "development")
+        )
         self.DEBUG = os.getenv("DEBUG", "false").lower() == "true"
 
 
@@ -263,6 +320,13 @@ def validate_startup():
         logger.warning("Cloudflare Access gate is not configured — the dashboard is blocked in production until CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set (API routes still need API_KEY)")
     if not settings.PHOTON_WEBHOOK_SECRET:
         logger.warning("PHOTON_WEBHOOK_SECRET is not set — unsigned Photon webhooks will be rejected in production")
+    modal_required = (
+        settings.AI_MODAL_BASE_URL, settings.AI_MODAL_MODEL,
+        settings.AI_MODAL_VLLM_API_KEY, settings.AI_MODAL_PROXY_TOKEN_ID,
+        settings.AI_MODAL_PROXY_TOKEN_SECRET,
+    )
+    if any(modal_required) and not all(modal_required):
+        logger.warning("Modal AI provider configuration is incomplete — jobs wait for operator review")
     if not settings.OWNER_PHONE:
         logger.warning("OWNER_PHONE is not set — call notifications will be skipped")
     if settings.VOICE_CONSOLE_LIVE_ANSWER_ENABLED or settings.VOICE_FORWARDING_ENABLED:
