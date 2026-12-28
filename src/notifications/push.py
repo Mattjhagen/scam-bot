@@ -310,6 +310,8 @@ def vapid_public_key() -> str:
 def push_configured() -> bool:
     if not _cfg("PUSH_NOTIFICATIONS_ENABLED", True):
         return False
+    if not push_secret_status()["configured"]:
+        return False
     validation = validate_vapid_configuration()
     return bool(
         validation["private_key_loaded"]
@@ -562,22 +564,26 @@ def validate_startup_configuration(require_database: bool = False) -> list[str]:
         finally:
             if db is not None:
                 db.close()
-    if enabled:
+    vapid = validate_vapid_configuration()
+    push_keys_present = bool(
+        str(_cfg("PUSH_VAPID_PRIVATE_KEY", "") or "").strip()
+        or str(_cfg("PUSH_VAPID_PUBLIC_KEY", "") or "").strip()
+    )
+    # A deployment with no VAPID keys and no stored subscriptions has push off. Do not
+    # block an otherwise valid production startup for an unused optional feature.
+    if enabled and (push_keys_present or has_stored):
         if not secret["configured"]:
             errors.append(secret["source"])
         elif production and secret.get("insecure_fallback"):
             errors.append("dedicated_settings_secret_key_required")
         if production:
-            vapid = validate_vapid_configuration()
             for code in vapid["errors"]:
                 if code not in errors:
                     errors.append(code)
-            if not vapid["pair_match"] and "vapid_pair_mismatch" not in errors:
+            if vapid["private_key_loaded"] and not vapid["pair_match"] and "vapid_pair_mismatch" not in errors:
                 errors.append("vapid_pair_mismatch")
-        else:
-            vapid = validate_vapid_configuration()
-            if vapid["private_key_loaded"] and not vapid["pair_match"]:
-                errors.append("vapid_pair_mismatch")
+        elif vapid["private_key_loaded"] and not vapid["pair_match"]:
+            errors.append("vapid_pair_mismatch")
     if has_stored:
         if not secret["configured"]:
             errors.append("existing_subscriptions_need_secret_key")

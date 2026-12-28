@@ -351,19 +351,24 @@ def validate_startup():
     if push_keys_partial:
         logger.warning("PUSH_VAPID_PUBLIC_KEY/PUSH_VAPID_PRIVATE_KEY/PUSH_VAPID_SUBJECT are incomplete — device push registration is disabled")
     if settings.ENV == "production" and settings.PUSH_NOTIFICATIONS_ENABLED:
-        try:
-            from .notifications import push as push_config_check
+        push_keys_present = bool(
+            (settings.PUSH_VAPID_PRIVATE_KEY or "").strip()
+            or (settings.PUSH_VAPID_PUBLIC_KEY or "").strip()
+        )
+        if push_keys_present:
+            try:
+                from .notifications import push as push_config_check
 
-            for code in push_config_check.validate_startup_configuration(require_database=False):
-                errors.append(f"Push notification configuration error: {code}")
-            secret_info = push_config_check.push_secret_status()
-            if not secret_info["configured"] or secret_info.get("insecure_fallback"):
-                errors.append(
-                    "Production push encryption requires a dedicated SETTINGS_SECRET_KEY "
-                    f"of at least {settings.PUSH_SECRET_MIN_LENGTH} characters"
-                )
-        except Exception as exc:
-            errors.append(f"Push notification configuration check failed: {type(exc).__name__}")
+                for code in push_config_check.validate_startup_configuration(require_database=False):
+                    errors.append(f"Push notification configuration error: {code}")
+                secret_info = push_config_check.push_secret_status()
+                if not secret_info["configured"] or secret_info.get("insecure_fallback"):
+                    errors.append(
+                        "Production push encryption requires a dedicated SETTINGS_SECRET_KEY "
+                        f"of at least {settings.PUSH_SECRET_MIN_LENGTH} characters"
+                    )
+            except Exception as exc:
+                errors.append(f"Push notification configuration check failed: {type(exc).__name__}")
     if settings.VOICE_CONSOLE_LIVE_ANSWER_ENABLED or settings.VOICE_FORWARDING_ENABLED:
         missing_voice = [
             name for name, value in (
