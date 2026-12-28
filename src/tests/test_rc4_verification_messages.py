@@ -4,9 +4,11 @@ All messages, codes, owners and push subscriptions are synthetic. Photon, AI and
 push delivery are mocked. No code is submitted anywhere and no live service is used.
 """
 
+import io
 import json
 import logging
 import uuid
+import zipfile
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -20,6 +22,7 @@ from src.core.database import SessionLocal, engine
 from src.core.log_redaction import mask_verification_codes
 from src.core.models import (
     AIGenerationJob,
+    Contact,
     ContactMemory,
     Conversation,
     ConversationMessage,
@@ -36,8 +39,8 @@ from src.core.models import (
     WebhookEvent,
 )
 from src.main import app
-from src.memory import contact_memory
-from src.messaging import verification
+from src.memory import contact_memory, retrieval
+from src.messaging import agent as messaging_agent, verification
 from src.notifications import push
 from src.tests.test_honeypot import WEBHOOK_SECRET, _event, _make_fake_photon, _post_webhook
 from src.tests.test_rc4_pwa_push import _browser_subscription
@@ -134,6 +137,17 @@ def _dump(value) -> str:
         ("Meeting at 5pm tomorrow about the invoice", "none", None),
         ("I have 5000 dollars saved", "none", None),
         ("Your verification code for 2026 is 482913", "confirmed", CODE),
+        ("Your verification code is AB12CD", "confirmed", "AB12CD"),
+        ("Your verification code is 123", "confirmed", "123"),
+        ("Use 482913 to sign in", "suspected", CODE),
+        ("Enter 482913 to continue", "suspected", CODE),
+        ("Approve login by entering 482913", "suspected", CODE),
+        ("Your temporary password is 482913", "confirmed", CODE),
+        ("Hi, please use 482913 to sign in before 5pm. Want coffee after?", "suspected", CODE),
+        ("Your verification code is AB12CD. Meet me at 5.", "confirmed", "AB12CD"),
+        ("Your verification code is four eight two nine one three", "suspected", None),
+        ("Please verify your account with a gift card.", "none", None),
+        ("My membership code is ZEBRA365.", "none", None),
     ],
 )
 def test_classifier_confirmed_suspected_ambiguous_and_normal(text, expected_class, expected_code):
@@ -598,3 +612,256 @@ def test_schema_adds_verification_tables_without_alembic():
     )
     for table in ("verification_messages", "verification_message_owners", "verification_access_logs"):
         assert report["columns"][table]
+
+
+def test_unfamiliar_mixed_and_unextractable_messages_never_leak_into_sinks_exports_or_logs(
+    client, monkeypatch, caplog
+):
+    from fastapi import HTTPException
+
+    from src.api import admin_routes
+
+    caplog.set_level(logging.DEBUG)
+    _make_known_owner("api-key-operator")
+    # Avoid live TTS while still exercising the bundle export path.
+    async def no_audio(db, conv, provider=None):
+        raise HTTPException(status_code=503, detail="synthetic TTS disabled")
+
+    monkeypatch.setattr(admin_routes, "_render_conversation_audio", no_audio)
+
+    samples = [
+        ("Your verification code is AB12CD. Do not share it.", "AB12CD", "confirmed", "[verification code hidden]"),
+        ("Your verification code is 123. Do not share it.", "123", "confirmed", "[verification code hidden]"),
+        (
+            "Hi, please use 482913 to sign in before 5pm. Want coffee after?",
+            "482913", "suspected", "[verification code hidden]",
+        ),
+        (
+            "Your verification code is four eight two nine one three. Do not share it.",
+            "four eight two nine one three", "suspected", verification.VERIFICATION_TEXT_PLACEHOLDER,
+        ),
+    ]
+    for text, secret, expected_class, expected_placeholder in samples:
+        project = "pho_prj_verify_" + _uid()
+        reply_mock = AsyncMock(return_value="Synthetic reply that must not be used")
+        with patch("src.messaging.agent.generate_reply_with_prompt", reply_mock):
+            _resp, fake, event = _ingest(client, project, text)
+        assert fake.send_text.await_count == 0
+        assert reply_mock.await_count == 0
+        db = SessionLocal()
+        try:
+            conv = db.query(Conversation).filter_by(
+                space_id=event["data"]["object"]["space"]["id"]
+            ).one()
+            record = db.query(VerificationMessage).filter_by(project_id=project).one()
+            assert record.classification == expected_class
+            message = db.query(ConversationMessage).filter_by(conversation_id=conv.id, direction="inbound").one()
+            assert expected_placeholder in (message.text or "")
+            assert secret not in (message.text or "")
+            assert secret not in _dump(message.meta)
+            webhook = db.query(WebhookEvent).filter_by(event_id=event["id"]).one()
+            assert secret not in _dump(webhook.payload_json)
+            assert secret not in _dump(record.code_encrypted)
+            alert = db.query(OperatorAlert).filter_by(project_id=project).one()
+            assert secret not in _dump(alert.title) + _dump(alert.body) + _dump(alert.metadata_json)
+            evidence = db.query(EvidenceItem).filter_by(conversation_id=conv.id).one()
+            assert secret not in _dump(evidence.content_text)
+            assert any(
+                marker in (evidence.content_text or "")
+                for marker in (verification.CODE_PLACEHOLDER, verification.VERIFICATION_TEXT_PLACEHOLDER)
+            )
+            assert db.query(AIGenerationJob).count() == 0
+            assert db.query(OutboxMessage).count() == 0
+            assert db.query(IntelEntity).count() == 0
+            assert db.query(MemoryFact).count() == 0
+            assert db.query(ContactMemory).count() == 0
+            contact_id = (conv.metadata_json or {}).get("contact_id")
+            conv_id, evidence_id = conv.id, evidence.id
+        finally:
+            db.close()
+
+        # Exports and contact history use the same redacted stored text. Check
+        # structured message text so a 3-digit code cannot match timestamps.
+        long_code = len(secret) >= 4
+        transcript = client.get(f"/api/conversations/{conv_id}/transcript.txt", headers=HEADERS)
+        assert transcript.status_code == 200
+        assert expected_placeholder in transcript.text
+        assert f"Scammer: {text}" not in transcript.text
+        assert f"verification code is {secret}" not in transcript.text
+        if long_code:
+            assert secret not in transcript.text
+        bundle = client.get(f"/api/conversations/{conv_id}/bundle.zip", headers=HEADERS)
+        assert bundle.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(bundle.content)) as zf:
+            for name in zf.namelist():
+                data = zf.read(name)
+                if name == "messages.json":
+                    for item in json.loads(data):
+                        assert secret not in (item.get("text") or "")
+                        assert secret not in _dump(item.get("meta"))
+                elif name == "transcript.txt":
+                    decoded = data.decode("utf-8")
+                    assert expected_placeholder in decoded
+                    if long_code:
+                        assert secret not in decoded
+                    else:
+                        assert f"Scammer: {text}" not in decoded
+                elif long_code:
+                    assert secret.encode() not in data, f"code leaked in bundle member {name}"
+        evidence_export = client.post(
+            "/api/evidence/export", headers=HEADERS, json={"evidence_ids": [evidence_id]},
+        )
+        assert evidence_export.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(evidence_export.content)) as zf:
+            for name in zf.namelist():
+                data = zf.read(name)
+                if name.startswith("records/") and name.endswith(".json"):
+                    record_data = json.loads(data)
+                    assert secret not in _dump(record_data.get("content_text"))
+                    assert secret not in _dump(record_data.get("meta"))
+                elif long_code:
+                    assert secret.encode() not in data, f"code leaked in evidence export {name}"
+        if contact_id:
+            messages = client.get(f"/api/contacts/{contact_id}/messages", headers=HEADERS)
+            assert messages.status_code == 200
+            assert expected_placeholder in messages.text
+            for item in messages.json().get("items", []):
+                assert secret not in (item.get("text") or "")
+        assert secret not in caplog.text
+
+
+def test_encryption_key_change_marks_code_unavailable_and_audits_decrypt_failure(client, monkeypatch):
+    _make_known_owner("api-key-operator")
+    monkeypatch.setattr(settings, "SETTINGS_SECRET_KEY", "a" * 32)
+    project = "pho_prj_verify_" + _uid()
+    _resp, fake, _event = _ingest(client, project, "Your verification code is 482913. Do not share it.")
+    db = SessionLocal()
+    try:
+        record = db.query(VerificationMessage).filter_by(project_id=project).one()
+        uid = record.verification_uid
+    finally:
+        db.close()
+
+    available = client.get(f"/api/verification-messages?project_id={project}", headers=HEADERS)
+    assert available.status_code == 200
+    assert available.json()["items"][0]["code_available"] is True
+
+    # A changed server key must not expose a code or claim it is available.
+    monkeypatch.setattr(settings, "SETTINGS_SECRET_KEY", "b" * 32)
+    unavailable = client.get(f"/api/verification-messages?project_id={project}", headers=HEADERS)
+    assert unavailable.status_code == 200
+    item = unavailable.json()["items"][0]
+    assert item["code_available"] is False
+    assert item["code_status"] == "encryption_unavailable"
+    assert CODE not in unavailable.text
+
+    failed = client.post(
+        f"/api/verification-messages/{uid}/reveal", headers=HEADERS,
+        json={"project_id": project, "action": "copy"},
+    )
+    assert failed.status_code == 503 and CODE not in failed.text
+    db = SessionLocal()
+    try:
+        logs = db.query(VerificationAccessLog).filter_by(verification_uid=uid).all()
+        assert any(row.action == "decrypt_failed" for row in logs)
+        assert db.query(OutboxMessage).count() == 0
+        assert db.query(AIGenerationJob).count() == 0
+    finally:
+        db.close()
+
+    # Restoring the original key makes the still-unexpired code readable again.
+    monkeypatch.setattr(settings, "SETTINGS_SECRET_KEY", "a" * 32)
+    restored = client.post(
+        f"/api/verification-messages/{uid}/reveal", headers=HEADERS,
+        json={"project_id": project, "action": "reveal"},
+    )
+    assert restored.status_code == 200 and restored.json()["code"] == CODE
+    assert fake.send_text.await_count == 0
+
+
+def test_verification_messages_are_excluded_from_ai_history_and_retrieval(client):
+    _make_known_owner("api-key-operator")
+    project = "pho_prj_verify_" + _uid()
+    _resp, fake, event = _ingest(
+        client, project, "Hi, please use 482913 to sign in before 5pm. Want coffee after?"
+    )
+    db = SessionLocal()
+    try:
+        conv = db.query(Conversation).filter_by(
+            space_id=event["data"]["object"]["space"]["id"]
+        ).one()
+        # Simulate a contact record created later by backfill/normal traffic; the
+        # stored verification message must still stay out of AI history/retrieval.
+        contact = db.query(Contact).first()
+        if contact is None:
+            contact = contact_memory.get_or_create_contact(
+                db, conv.channel, conv.peer_handle, conv, project_id=project
+            )
+            db.commit()
+        direct_history = messaging_agent._conversation_history(db, conv)
+        contact_history = messaging_agent._contact_history(db, contact, conv)
+        assert direct_history == [] and contact_history == []
+        context = retrieval.retrieve_context(db, contact, conv, "what appointment did we discuss?")
+        blob = _dump(context)
+        assert "482913" not in blob
+        assert verification.CODE_PLACEHOLDER not in blob
+        assert verification.VERIFICATION_TEXT_PLACEHOLDER not in blob
+        assert context["has_history"] is False
+        assert context["recent_messages"] == []
+        prompt = retrieval.build_memory_prompt(context)
+        assert "482913" not in prompt and "verification" not in prompt.lower()
+    finally:
+        db.close()
+    assert fake.send_text.await_count == 0
+
+
+def test_failed_verification_processing_keeps_no_code_in_error_or_logs_and_retry_succeeds(
+    client, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    _make_known_owner("api-key-operator")
+    project = "pho_prj_verify_" + _uid()
+    event = _event_for(
+        project, text="Your verification code is 482913. Do not share it.",
+        message_id="pho_msg_retry_1", event_id="pho_evt_retry_1",
+        space_id="pho_spc_" + _uid(),
+    )
+    with patch(
+        "src.messaging.agent.handle_photon_event",
+        side_effect=RuntimeError("synthetic failure with verification code 482913"),
+    ):
+        first = _post_webhook(client, event)
+    assert first.status_code == 200
+    db = SessionLocal()
+    try:
+        failed = db.query(WebhookEvent).filter_by(event_id=event["id"]).one()
+        assert failed.processed is False
+        assert "482913" not in (failed.error or "")
+        assert verification.CODE_PLACEHOLDER in (failed.error or "")
+        assert "482913" not in _dump(failed.payload_json)
+        assert failed.payload_json.get("_packieai_verification", {}).get("code_encrypted")
+        assert db.query(VerificationMessage).filter_by(project_id=project).count() == 0
+        assert db.query(ConversationMessage).count() == 0
+    finally:
+        db.close()
+    assert "482913" not in caplog.text
+
+    # Provider redelivery of the same event retries and finishes once, with no reply.
+    fake = _make_fake_photon()
+    with patch("src.messaging.agent.photon_client", fake):
+        second = _post_webhook(client, event)
+    assert second.status_code == 200 and second.json().get("retry") is True
+    db = SessionLocal()
+    try:
+        done = db.query(WebhookEvent).filter_by(event_id=event["id"]).one()
+        assert done.processed is True and done.error is None
+        assert "_packieai_verification" not in (done.payload_json or {})
+        assert db.query(VerificationMessage).filter_by(project_id=project).count() == 1
+        assert db.query(OperatorAlert).filter_by(project_id=project).count() == 1
+        assert db.query(ConversationMessage).filter_by(direction="inbound").count() == 1
+        assert db.query(ConversationMessage).filter_by(direction="outbound").count() == 0
+        assert db.query(AIGenerationJob).count() == 0
+        assert db.query(OutboxMessage).count() == 0
+    finally:
+        db.close()
+    assert fake.send_text.await_count == 0

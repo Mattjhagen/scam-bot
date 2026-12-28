@@ -245,6 +245,15 @@ def _history_outbound_content(msg: ConversationMessage) -> str:
     return msg.text
 
 
+def _is_verification_message(msg: ConversationMessage) -> bool:
+    meta = msg.meta or {}
+    return bool(
+        meta.get("suppress_memory")
+        or meta.get("verification_uid")
+        or meta.get("verification_classification")
+    )
+
+
 def _conversation_history(db: Session, conversation: Conversation, exclude_message_id: Optional[int] = None) -> list:
     messages = (
         db.query(ConversationMessage)
@@ -256,7 +265,7 @@ def _conversation_history(db: Session, conversation: Conversation, exclude_messa
     for msg in messages:
         if exclude_message_id is not None and msg.id == exclude_message_id:
             continue
-        if not msg.text:
+        if not msg.text or _is_verification_message(msg):
             continue
         if msg.direction == "inbound":
             history.append({"role": "user", "content": mark_untrusted(f"Scammer: {msg.text}")})
@@ -396,7 +405,7 @@ def _contact_history(db: Session, contact, conversation: Conversation, exclude_m
     for msg in messages:
         if exclude_message_id is not None and msg.id == exclude_message_id:
             continue
-        if not msg.text:
+        if not msg.text or _is_verification_message(msg):
             continue
         if msg.direction == "inbound":
             history.append({"role": "user", "content": mark_untrusted(f"Scammer: {msg.text}")})
@@ -1267,16 +1276,6 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             logger.info("[HONEYPOT] Skipping duplicate text delivery for %s", mask_phone(peer_handle))
             return existing_conv.id if existing_conv is not None else None
 
-    if is_new:
-        intel.register_contact(db, conversation)
-
-    # Persistent, contact-scoped memory identity (one record per contact + project + channel).
-    contact = None
-    try:
-        contact = contact_memory.get_or_create_contact(db, platform, peer_handle, conversation, project_id=project_id)
-    except Exception as exc:
-        logger.warning("[MEMORY] Could not load contact memory: %s", exc)
-
     inbound_message = ConversationMessage(
         conversation_id=conversation.id,
         direction="inbound",
@@ -1339,6 +1338,17 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             conversation.id, record.classification, record.code_status,
         )
         return conversation.id
+
+    # Normal messages only: sender intel and persistent contact-scoped memory identity.
+    # Verification-only conversations never create intel rows, cases or memory records.
+    if is_new:
+        intel.register_contact(db, conversation)
+
+    contact = None
+    try:
+        contact = contact_memory.get_or_create_contact(db, platform, peer_handle, conversation, project_id=project_id)
+    except Exception as exc:
+        logger.warning("[MEMORY] Could not load contact memory: %s", exc)
 
     # Durable outbound-response claim: one reply per inbound message, even across retries/workers.
     response_key = f"response:{inbound_message.id}"
@@ -1541,11 +1551,13 @@ async def process_webhook_event_async(event_id: str) -> None:
             webhook_event.processed = True
             webhook_event.error = None
         except Exception as exc:
-            logger.exception("[HONEYPOT] Event %s failed: %s", event_id, exc)
+            # Do not put exception text or a traceback (which may echo inbound
+            # content) in logs; the event_id and exception type are enough to trace.
+            logger.error("[HONEYPOT] Event %s failed: %s", event_id, type(exc).__name__)
             db.rollback()
             webhook_event = db.query(WebhookEvent).filter_by(event_id=event_id).first()
             if webhook_event:
-                webhook_event.error = str(exc)[:1000]
+                webhook_event.error = verification.redact_free_text(str(exc))[:1000]
         db.commit()
     finally:
         db.close()

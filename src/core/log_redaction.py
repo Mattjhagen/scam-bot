@@ -15,19 +15,47 @@ PHONE_RE = re.compile(
 )
 
 _VERIFICATION_LOG_CONTEXT_RE = re.compile(
-    r"(?i)\b(?:verification|security|login|log-in|sign-in|authentication|confirmation|one[- ]time)\s+"
-    r"(?:code|pin|passcode|otp)\b|\b(?:otp|passcode)\b"
+    r"(?i)\b(?:verification|security|login|log-in|sign-in|authentication|confirmation|one[- ]time|"
+    r"temporary|password\s+reset|reset)\s+"
+    r"(?:code|pin|passcode|otp|password)\b|\b(?:otp|passcode)\b"
 )
-_VERIFICATION_LOG_CODE_RE = re.compile(r"(?<![\w+])(?:[A-Za-z]-)?(?:\d{3}[ -]\d{3}|\d{4,8})(?![\w])")
+_VERIFICATION_LOG_CODE_RE = re.compile(
+    r"(?<![\w+])(?:[A-Za-z]-)?(?:\d{3}[ -]\d{3}|\d{3,8}|[A-Za-z0-9]{4,10})(?![\w])"
+)
 
 
 def mask_verification_codes(text: Optional[str]) -> str:
-    """Mask code-like tokens in log text when verification wording is present."""
+    """Mask verification-code tokens in log text.
+
+    Uses the same classifier as inbound handling, so unfamiliar sign-in wording
+    is covered too. If a message is verification-like but no code can be
+    extracted, the whole line is hidden rather than guessed at.
+    """
     if not text:
         return text or ""
-    if not _VERIFICATION_LOG_CONTEXT_RE.search(text):
-        return text
-    return _VERIFICATION_LOG_CODE_RE.sub("[verification code masked]", text)
+    try:
+        from ..messaging.verification import (
+            VERIFICATION_TEXT_PLACEHOLDER, classify_text, redact_free_text,
+        )
+        info = classify_text(text)
+        if info["classification"] == "none":
+            return text
+        if not info["primary_code"]:
+            return redact_free_text(text) or VERIFICATION_TEXT_PLACEHOLDER
+        masked = text
+        code = info["primary_code"]
+        terms = [code]
+        compact = re.sub(r"[\s-]", "", code)
+        if compact and compact != code:
+            terms.append(compact)
+        for term in sorted(set(terms), key=len, reverse=True):
+            pattern = r"(?<![\w])" + re.escape(term) + r"(?![\w])"
+            masked = re.sub(pattern, "[verification code masked]", masked, flags=re.IGNORECASE)
+        return masked
+    except Exception:
+        if not _VERIFICATION_LOG_CONTEXT_RE.search(text):
+            return text
+        return _VERIFICATION_LOG_CODE_RE.sub("[verification code masked]", text)
 
 
 def mask_phone(value: Optional[str]) -> str:

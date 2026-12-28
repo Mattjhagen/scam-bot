@@ -123,6 +123,13 @@ def retrieve_context(
             .order_by(ConversationMessage.id.asc())
             .all()
         )
+    # Verification messages never enter the AI prompt history, even as placeholders.
+    messages = [
+        m for m in messages
+        if not ((m.meta or {}).get("suppress_memory")
+                or (m.meta or {}).get("verification_uid")
+                or (m.meta or {}).get("verification_classification"))
+    ]
     if exclude_message_id is not None:
         messages = [m for m in messages if m.id != exclude_message_id]
     if before_message_id is not None:
@@ -164,7 +171,7 @@ def retrieve_context(
         candidates = old_query.order_by(ConversationMessage.id.desc()).limit(2000).all()
         scored = []
         for m in candidates:
-            if not m.text:
+            if not m.text or (m.meta or {}).get("suppress_memory") or (m.meta or {}).get("verification_uid"):
                 continue
             overlap = query_tokens & _tokens(m.text)
             if overlap:

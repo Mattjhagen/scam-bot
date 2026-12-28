@@ -6114,8 +6114,9 @@ function renderContext() {
         ? '<div class="ctx-kv"><span class="k">Latest AI draft</span><span class="v"><span class="msg-status ' + draftInfo.cls + '">' + esc(draftInfo.label) + '</span></span></div>'
         : '<div class="muted">No AI draft recorded for this conversation.</div>';
     const verificationRows = (d.verifications || []).length ? (d.verifications || []).map(function (v) {
-        const clsLabel = v.classification === 'ambiguous' ? 'Needs operator review' : (v.classification === 'confirmed' ? 'Confirmed verification message' : 'Suspected verification message');
-        const clsBadge = v.classification === 'ambiguous' ? 'badge-high' : 'badge-scam';
+        const ambiguousReviewed = v.classification === 'ambiguous' && v.review_status === 'reviewed';
+        const clsLabel = v.classification === 'ambiguous' ? (ambiguousReviewed ? 'Ambiguous verification message (reviewed)' : 'Needs operator review') : (v.classification === 'confirmed' ? 'Confirmed verification message' : 'Suspected verification message');
+        const clsBadge = v.classification === 'ambiguous' ? (ambiguousReviewed ? 'badge-muted' : 'badge-high') : 'badge-scam';
         const codeLabel = { available: 'Code available', expired: 'Code expired and erased', no_code: 'No code in message', encryption_unavailable: 'Code not stored safely' }[v.code_status] || v.code_status;
         const revealed = PACKIE.inbox.revealedCodes[v.verification_uid];
         let actions = '';

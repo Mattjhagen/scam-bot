@@ -7,6 +7,7 @@ import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -596,7 +597,10 @@ def test_availability_postpones_due_action_and_whatsapp_window_expiry_never_send
         f"/api/inbox/conversations/{cid}/pacing", headers=HEADERS,
         json={"availability_enabled": True, "availability_start": "09:00", "availability_end": "17:00", "timezone": "America/New_York"},
     )
-    due = datetime(2026, 1, 15, 2, 0, tzinfo=timezone.utc)
+    # Use a relative date so the first action cannot become due during the
+    # WhatsApp check later in this test when the wall clock moves past it.
+    base_day = (datetime.now(timezone.utc) + timedelta(days=2)).date()
+    due = datetime(base_day.year, base_day.month, base_day.day, 2, 0, tzinfo=timezone.utc)
     created = client.post(
         f"/api/inbox/conversations/{cid}/followups", headers=HEADERS,
         json={"text": "Good morning.", "reason": "Morning check", "due_at": (due - timedelta(hours=1)).isoformat()},
@@ -614,7 +618,10 @@ def test_availability_postpones_due_action_and_whatsapp_window_expiry_never_send
     results = asyncio.run(scheduler.run_due_actions(now=due, client=fake))
     assert fake.send_text.await_count == 0
     assert len(results) == 1 and results[0]["status"] == scheduler.SCHEDULED
-    assert results[0]["due_at"].startswith("2026-01-15T14:00:00")
+    expected_due = datetime(
+        base_day.year, base_day.month, base_day.day, 9, 0, tzinfo=ZoneInfo("America/New_York")
+    ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    assert results[0]["due_at"].startswith(expected_due)
 
     # WhatsApp Business: an expired customer-service window cancels/expires the follow-up with no send.
     wcid, whandle, wproject, wspace, _ = _seed(

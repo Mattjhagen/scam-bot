@@ -39,6 +39,7 @@ from ..core.models import (
 logger = logging.getLogger("scambot.verification")
 
 CODE_PLACEHOLDER = "[verification code hidden]"
+VERIFICATION_TEXT_PLACEHOLDER = "[verification message hidden]"
 CODE_KEY_CONTEXT = "packieai-verification-codes:"
 DEV_FALLBACK_SECRET = "packieai-local-verification-dev-only"
 VERIFICATION_CLASSES = ("confirmed", "suspected", "ambiguous")
@@ -49,10 +50,24 @@ MAX_RETENTION_SECONDS = 3600
 # Explicit verification-code wording.
 _VERIFICATION_KEYWORD_RE = re.compile(
     r"(?i)\b(?:verification|verify|security|authentication|confirmation|login|log-in|"
-    r"sign-in|signin|one[- ]time|2fa|two[- ]factor|account recovery|recovery)\s+"
+    r"sign-in|signin|one[- ]time|2fa|two[- ]factor|account recovery|recovery|password reset|"
+    r"reset|login|sign[- ]in)\s+"
     r"(?:code|pin|passcode|password|otp)\b"
+    r"|\b(?:temporary\s+password|password\s+reset\s+code|single[- ]use\s+code|auth\s+code|"
+    r"one[- ]time\s+password)\b"
     r"|\b(?:otp|passcode)\b"
     r"|\b(?:verification|security|authentication)\s+pin\b"
+)
+# A code paired with an entry/approval action and a security phrase, such as
+# "Use 482913 to sign in" or "Approve login by entering 482913".
+_SECURITY_ACTION_RE = re.compile(
+    r"(?i)\b(?:sign\s*in|log\s*in|login|log-in|sign-in|authenticate|authentication|"
+    r"verify|confirm|approve|unlock|reset|continue|access|2fa|two[- ]factor|"
+    r"temporary\s+password|password)\b"
+)
+_ENTRY_VERB_RE = re.compile(
+    r"(?i)\b(?:enter|entering|type|typing|use|using|submit|submitting|approve|"
+    r"approving|provide|providing|input|inputting|enter\s+the\s+code|use\s+the\s+code)\b"
 )
 # Weaker wording that often accompanies a code or a code-phishing attempt.
 _VERIFICATION_ACTION_RE = re.compile(
@@ -69,24 +84,33 @@ _GENERIC_CODE_WORD_RE = re.compile(r"(?i)\b(?:code|pin|passcode)\b")
 _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
 _PHONE_LIKE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d\s().\-]{8,}\d)(?!\w)")
-# Digits, 3-3 split, or a short letter prefix such as G-482913.
-_CODE_RE = re.compile(r"(?<![\w+])(?:[A-Za-z]-)?(?:\d{3}[ -]\d{3}|\d{4,8})(?![\w])")
+# Digits, 3-3 split, a short letter prefix such as G-482913, or an
+# alphanumeric code such as AB12CD.
+_CODE_RE = re.compile(r"(?<![\w+])(?:[A-Za-z]-)?(?:\d{3}[ -]\d{3}|\d{3,8})(?![\w])")
+_ALNUM_CODE_RE = re.compile(
+    r"(?<![\w+])(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}(?![\w])"
+)
 _DIRECT_CODE_PATTERNS = (
     re.compile(
-        r"(?i)\b(?:code|pin|otp|passcode)\b(?:\s+(?:is|was))?\s*[:#=\-]?\s*"
-        r"([A-Za-z]-?\d{3}[ -]?\d{3,5}|\d{3}[ -]\d{3}|\d{4,8})\b"
+        r"(?i)\b(?:code|pin|otp|passcode|temporary password)\b(?:\s+(?:is|was))?\s*[:#=\-]?\s*"
+        r"([A-Za-z0-9][A-Za-z0-9-]{2,11}|\d{3}[ -]\d{3})\b"
     ),
     re.compile(
         r"(?i)\b(?:your|the)\s+(?:[\w-]+\s+){0,2}(?:code|pin|otp|passcode)\s*"
-        r"(?:is|was|:|=|-)?\s*([A-Za-z]-?\d{3}[ -]?\d{3,5}|\d{3}[ -]\d{3}|\d{4,8})\b"
+        r"(?:is|was|:|=|-)?\s*([A-Za-z0-9][A-Za-z0-9-]{2,11}|\d{3}[ -]\d{3})\b"
     ),
     re.compile(
-        r"(?i)\b([A-Za-z]-?\d{3}[ -]?\d{3,5}|\d{3}[ -]\d{3}|\d{4,8})\b"
+        r"(?i)\b([A-Za-z]?-?\d{3,8})\b"
+        r"\s+(?:is|as)\s+(?:your|the)\s+(?:[\w-]+\s+){0,2}(?:code|pin|otp|passcode)\b"
+    ),
+    re.compile(
+        r"(?i)\b([A-Za-z0-9][A-Za-z0-9-]{2,11})\b"
         r"\s+(?:is|as)\s+(?:your|the)\s+(?:[\w-]+\s+){0,2}(?:code|pin|otp|passcode)\b"
     ),
 )
 _BARE_CODE_RE = re.compile(
-    r"^[\s\"'`(]*(?:[A-Za-z]-)?(?:\d{3}[ -]\d{3}|\d{4,8})[\s\"'`).,!]*$"
+    r"^[\s\"'`(]*(?:(?:[A-Za-z]-)?\d{3}[ -]?\d{3,5}|\d{3,8}|"
+    r"(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10})[\s\"'`).,!]*$"
 )
 
 
@@ -181,32 +205,40 @@ def _normalize_candidate(raw: str) -> str:
 
 def _is_plausible_candidate(raw: str) -> bool:
     token = _normalize_candidate(raw)
-    digits = re.sub(r"\D", "", token)
-    if not (4 <= len(digits) <= 8):
+    if not token:
         return False
-    if token[0].isalpha() and not re.fullmatch(r"[A-Za-z]-\d{4,8}", token):
-        return False
-    return True
+    if re.fullmatch(r"[A-Za-z]-\d{3,8}", token):
+        return True
+    if re.fullmatch(r"\d{3}[ -]\d{3}", token):
+        return True
+    if re.fullmatch(r"\d{3,8}", token):
+        return True
+    if re.fullmatch(r"[A-Za-z0-9]{4,10}", token):
+        return sum(ch.isalpha() for ch in token) >= 2 and sum(ch.isdigit() for ch in token) >= 2
+    return False
 
 
 def _code_matches(text: str) -> list[dict[str, Any]]:
     cleaned = _clean_for_codes(text)
+    found: list[tuple[int, int, str]] = []
+    for regex in (_CODE_RE, _ALNUM_CODE_RE):
+        for match in regex.finditer(cleaned):
+            raw = _normalize_candidate(match.group(0))
+            if _is_plausible_candidate(raw):
+                found.append((match.start(), match.end(), raw))
+    found.sort(key=lambda item: (item[0], -(item[1] - item[0])))
     matches: list[dict[str, Any]] = []
-    seen: set[tuple[str, int]] = set()
-    for match in _CODE_RE.finditer(cleaned):
-        raw = _normalize_candidate(match.group(0))
-        if not _is_plausible_candidate(raw):
+    last_end = -1
+    for start, end, raw in found:
+        if start < last_end:
             continue
-        key = (raw.lower(), match.start())
-        if key in seen:
-            continue
-        seen.add(key)
+        last_end = end
         matches.append({
             "raw": raw,
             "compact": re.sub(r"[\s-]", "", raw),
             "digits": re.sub(r"\D", "", raw),
-            "start": match.start(),
-            "end": match.end(),
+            "start": start,
+            "end": end,
         })
     return matches
 
@@ -245,6 +277,33 @@ def _pick_primary_code(text: str, candidates: list[dict[str, Any]]) -> Optional[
     return candidates[0]
 
 
+def _credential_action_context(text: str, primary: Optional[dict[str, Any]]) -> bool:
+    """Detect unfamiliar sign-in/entry wording around an extracted code."""
+    if primary is None:
+        return False
+    start, end = primary["start"], primary["end"]
+    before = text[max(0, start - 80):start]
+    after = text[end:end + 80]
+    near = before + " " + after
+    if not _SECURITY_ACTION_RE.search(near):
+        return False
+    if _ENTRY_VERB_RE.search(before):
+        return True
+    if re.search(
+        r"(?i)\b(?:is|as)\s+(?:your|the)\s+(?:new\s+|temporary\s+|login\s+|sign[- ]in\s+)?"
+        r"(?:password|code|pin|otp|passcode)\b\s*[:=-]?\s*$",
+        before,
+    ):
+        return True
+    if re.search(r"(?i)^\s*(?:is|as)\s+(?:your|the)\b", after):
+        return True
+    if _SECURITY_ACTION_RE.search(before) and re.search(
+        r"(?i)\b(?:with|using|code|enter|use)\s*$", before[-35:]
+    ):
+        return True
+    return False
+
+
 def classify_text(text: str) -> dict[str, Any]:
     """Classify a message as confirmed, suspected, ambiguous or none.
 
@@ -256,12 +315,14 @@ def classify_text(text: str) -> dict[str, Any]:
     if not stripped:
         return {"classification": "none", "reason_codes": [], "codes": [], "primary_code": None}
 
+    cleaned = _clean_for_codes(raw_text)
     candidates = _code_matches(raw_text)
     primary = _pick_primary_code(raw_text, candidates)
     strong_keyword = bool(_VERIFICATION_KEYWORD_RE.search(stripped))
     weak_keyword = bool(_VERIFICATION_ACTION_RE.search(stripped))
     strong_context = bool(_STRONG_CONTEXT_RE.search(stripped))
     code_word = bool(_GENERIC_CODE_WORD_RE.search(stripped))
+    credential_context = _credential_action_context(cleaned, primary)
 
     reasons: list[str] = []
     classification = "none"
@@ -277,7 +338,12 @@ def classify_text(text: str) -> dict[str, Any]:
     elif strong_context and primary is not None:
         classification = "suspected"
         reasons.append("one_time_context_with_code")
-    elif code_word and primary is not None:
+    elif credential_context:
+        classification = "suspected"
+        reasons.append("credential_action_with_code")
+    elif code_word and primary is not None and re.fullmatch(r"\d{3}[ -]?\d{3,5}|\d{3,8}", primary["raw"]):
+        # Keep generic alphanumeric "membership/order code" messages on the normal
+        # path unless verification wording or a credential action is present.
         classification = "ambiguous"
         reasons.append("generic_code_phrase")
     elif _BARE_CODE_RE.match(stripped) and primary is not None:
@@ -305,10 +371,9 @@ def _redact_strings(value: Any, codes: list[str]) -> Any:
         for term in sorted(set(replacements), key=len, reverse=True):
             if not term:
                 continue
-            if re.fullmatch(r"[A-Za-z0-9]+", term):
-                text = re.sub(re.escape(term), CODE_PLACEHOLDER, text, flags=re.IGNORECASE)
-            else:
-                text = re.sub(re.escape(term), CODE_PLACEHOLDER, text, flags=re.IGNORECASE)
+            # Token boundaries keep ordinary words and long IDs intact.
+            pattern = r"(?<![\w])" + re.escape(term) + r"(?![\w])"
+            text = re.sub(pattern, CODE_PLACEHOLDER, text, flags=re.IGNORECASE)
         return text
     if isinstance(value, list):
         return [_redact_strings(item, codes) for item in value]
@@ -325,9 +390,32 @@ def redact_content(content: Any, codes: list[str]) -> Any:
 def redact_free_text(text: str) -> str:
     """Defense-in-depth redaction for logs, public feeds and exports."""
     info = classify_text(text)
-    if info["classification"] == "none" or not info["codes"]:
+    if info["classification"] == "none":
         return text
+    if not info["codes"]:
+        return VERIFICATION_TEXT_PLACEHOLDER
     return str(_redact_strings(text, info["codes"]))
+
+
+def _hide_unrecognized_content(content: Any) -> Any:
+    """Hide all message text when verification wording has no extractable code.
+
+    Structure keys such as ``type`` and ``format`` stay intact so the message is
+    still parsed as a placeholder, not as an empty or ordinary message.
+    """
+    def hide(value: Any, key: Optional[str] = None) -> Any:
+        if isinstance(value, str):
+            return VERIFICATION_TEXT_PLACEHOLDER if value.strip() else value
+        if isinstance(value, list):
+            return [hide(item) for item in value]
+        if isinstance(value, dict):
+            return {
+                k: (v if k in ("type", "format") and isinstance(v, str) else hide(v, k))
+                for k, v in value.items()
+            }
+        return value
+
+    return hide(copy.deepcopy(content))
 
 
 def extract_content_text(content: Any) -> str:
@@ -375,7 +463,10 @@ def prepare_event_for_storage(event: dict) -> dict:
     info = classify_text(extract_content_text(content))
     if info["classification"] == "none":
         return clean
-    redacted_content = redact_content(content, info["codes"])
+    redacted_content = (
+        redact_content(content, info["codes"])
+        if info["codes"] else _hide_unrecognized_content(content)
+    )
     obj["content"] = redacted_content
     marker: dict[str, Any] = {
         "version": 1,
@@ -413,7 +504,12 @@ def inspect_event(event: dict) -> Optional[dict[str, Any]]:
                     code = decrypt_code(token)
                 except VerificationCodeUnavailable as exc:
                     code_error = str(exc)
-            safe_content = redact_content(content, [code]) if (code and isinstance(content, dict)) else copy.deepcopy(content)
+            if isinstance(content, dict):
+                safe_content = (
+                    redact_content(content, [code]) if code else _hide_unrecognized_content(content)
+                )
+            else:
+                safe_content = copy.deepcopy(content)
             return {
                 "classification": classification,
                 "reason_codes": list(marker.get("reason_codes") or []),
@@ -428,7 +524,10 @@ def inspect_event(event: dict) -> Optional[dict[str, Any]]:
     info = classify_text(extract_content_text(content))
     if info["classification"] == "none":
         return None
-    safe_content = redact_content(content, info["codes"])
+    safe_content = (
+        redact_content(content, info["codes"])
+        if info["codes"] else _hide_unrecognized_content(content)
+    )
     return {
         "classification": info["classification"],
         "reason_codes": list(info["reason_codes"]),
@@ -592,10 +691,19 @@ def serialize_verification(
     current = _aware(now or datetime.now(timezone.utc))
     expires = _aware(row.expires_at)
     expired = bool(row.code_encrypted and expires and expires <= current)
-    code_available = bool(authorized and row.code_encrypted and not expired)
+    decryptable = False
+    if row.code_encrypted and not expired:
+        try:
+            decrypt_code(row.code_encrypted)
+            decryptable = True
+        except VerificationCodeUnavailable:
+            decryptable = False
+    code_available = bool(authorized and decryptable)
     status = row.code_status or "no_code"
     if expired:
         status = "expired"
+    elif row.code_encrypted and not decryptable:
+        status = "encryption_unavailable"
     return {
         "verification_uid": row.verification_uid,
         "project_id": row.project_id,
