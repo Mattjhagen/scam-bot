@@ -2,8 +2,10 @@
 // Security rule: only allowlisted static shell files are cached. Conversation contents,
 // evidence, verification codes, authenticated API responses and other sensitive data are
 // never cached. Push payloads are generic and never include message text or codes.
-// Cache name replaces packieai-shell-v2; old activation deletes previous caches.
+// Cache name replaces packieai-shell-v2. Activation deletes only PackieAI-owned caches
+// (names starting with packieai-), never unrelated caches on the same origin.
 const CACHE = 'packieai-shell-v3';
+const CACHE_PREFIX = 'packieai-';
 const SHELL = [
   '/dashboard/',
   '/dashboard/manifest.webmanifest',
@@ -36,13 +38,17 @@ self.addEventListener('install', (event) => {
       .then((cache) => Promise.allSettled(SHELL.map((path) => cache.add(new Request(path, { cache: 'reload' })))))
       .catch(() => {})
   );
-  self.skipWaiting();
+  // Do NOT call skipWaiting() here. A new worker waits so open tabs can show the update
+  // banner. applyAppUpdate() posts SKIP_WAITING when the user applies the update.
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))
+      Promise.all(
+        keys.filter((key) => key !== CACHE && key.startsWith(CACHE_PREFIX))
+          .map((key) => caches.delete(key))
+      )
     ).then(() => self.clients.claim())
   );
 });

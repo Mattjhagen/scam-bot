@@ -1965,12 +1965,48 @@ function reloadForSignIn() {
     window.location.reload();
 }
 
+async function retryPendingUnsubscribe() {
+    if (!authReady()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const raw = notifLocalGet('packieai_pending_unsubscribe') || '';
+    const pending = raw.split(',').map(function (v) { return v.trim(); }).filter(Boolean);
+    if (!pending.length) return;
+    const remaining = [];
+    for (const subId of pending) {
+        try {
+            await api('/api/notifications/subscriptions/' + encodeURIComponent(subId), { method: 'DELETE' });
+        } catch (err) {
+            const message = String((err && err.message) || '').toLowerCase();
+            // 404 means the server row is already gone or belongs to another session.
+            if (message.indexOf('not found') === -1 && message.indexOf('404') === -1) remaining.push(subId);
+        }
+    }
+    notifLocalSet('packieai_pending_unsubscribe', remaining.length ? remaining.join(',') : null);
+}
+
 async function signOutDashboard() {
     closeMenus();
+    let serverRemovalPending = false;
     try {
         const subId = notifLocalGet('packieai_push_subscription_id');
-        if (subId && authReady()) {
-            await api('/api/notifications/subscriptions/' + encodeURIComponent(subId), { method: 'DELETE' }).catch(function () {});
+        if (subId) {
+            // Server-side removal is best effort. If offline or the session expired, keep a
+            // pending id and retry after the next authenticated load. The push service will
+            // also disable an expired subscription when it returns 404/410.
+            if (authReady() && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+                try {
+                    await api('/api/notifications/subscriptions/' + encodeURIComponent(subId), { method: 'DELETE' });
+                } catch (err) {
+                    serverRemovalPending = true;
+                }
+            } else {
+                serverRemovalPending = true;
+            }
+            if (serverRemovalPending) {
+                const existing = (notifLocalGet('packieai_pending_unsubscribe') || '').split(',').filter(Boolean);
+                if (existing.indexOf(subId) === -1) existing.push(subId);
+                notifLocalSet('packieai_pending_unsubscribe', existing.join(','));
+            }
         }
     } catch (e) {}
     try {
@@ -2343,6 +2379,7 @@ async function loadNotificationSettings() {
         if (el) el.textContent = 'Sign in to manage notifications.';
         return;
     }
+    try { retryPendingUnsubscribe(); } catch (e) {}
     try {
         const data = await api('/api/notifications');
         notifState.status = data;
