@@ -982,6 +982,20 @@ class ConversationScheduledAction(Base):
     metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
 
 
+class RuntimeLease(Base):
+    """Database-backed lease for cross-process coordination and worker leadership.
+
+    Rows are short-lived: a lease is held only while expires_at is in the future and
+    the owner token matches. No in-process lock is relied on for safety.
+    """
+    __tablename__ = "runtime_leases"
+
+    name = Column(String(200), primary_key=True)
+    owner = Column(String(120), nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class PushSubscription(Base):
     """One opt-in browser/device Web Push subscription for an operator.
 
@@ -1010,10 +1024,11 @@ class PushSubscription(Base):
 
 
 class NotificationSettings(Base):
-    """Operator notification controls. One row (id=1), shared by dashboard operators."""
+    """Notification controls for one verified owner. Owner is derived on the server."""
     __tablename__ = "notification_settings"
 
     id = Column(Integer, primary_key=True)
+    owner = Column(String(200), nullable=False, default="", unique=True, index=True)
     master_enabled = Column(Boolean, nullable=False, default=True)
     event_preferences = Column(MutableDict.as_mutable(JSON), default=dict)
     silenced_until = Column(DateTime, nullable=True)
@@ -1029,11 +1044,12 @@ class NotificationSettings(Base):
 
 
 class OperatorAlert(Base):
-    """Dashboard alert history. Alerts are always recorded even while push is silenced."""
+    """Owner-scoped dashboard alert history. Alerts are recorded even while silenced."""
     __tablename__ = "operator_alerts"
 
     id = Column(Integer, primary_key=True, index=True)
     alert_id = Column(String(80), unique=True, index=True, nullable=False)
+    owner = Column(String(200), nullable=False, default="", index=True)
     event_type = Column(String(40), nullable=False, index=True)
     title = Column(String(160), nullable=False)
     body = Column(String(300), nullable=False)
@@ -1044,6 +1060,8 @@ class OperatorAlert(Base):
     push_status = Column(String(40), nullable=False, default="pending", index=True)
     push_reason = Column(String(120), nullable=True)
     push_attempted_at = Column(DateTime, nullable=True)
+    push_claim_token = Column(String(80), nullable=True)
+    push_claim_until = Column(DateTime, nullable=True, index=True)
     push_success_count = Column(Integer, nullable=False, default=0)
     push_failure_count = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=_utcnow, index=True)

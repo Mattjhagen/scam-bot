@@ -291,12 +291,14 @@ def test_duplicate_idempotency_key_returns_existing_and_claim_is_exclusive():
         db.close()
 
 
-def test_restart_recovery_clears_leases_and_flags_stale_submitted_without_retry(monkeypatch):
+def test_restart_recovery_clears_expired_leases_and_preserves_live_leases(monkeypatch):
     monkeypatch.setattr(settings, "OUTBOX_STALE_SUBMITTED_SECONDS", 60)
     db = SessionLocal()
     try:
-        queued, _ = _enqueue(db, key="recover-queued")
-        queued.lease_until = outbox._utcnow() + timedelta(minutes=5)  # crashed worker held a lease
+        expired, _ = _enqueue(db, key="recover-expired")
+        expired.lease_until = outbox._utcnow() - timedelta(minutes=1)  # crashed worker, lease expired
+        live, _ = _enqueue(db, key="recover-live")
+        live.lease_until = outbox._utcnow() + timedelta(minutes=5)  # another live worker owns this
         stale, _ = _enqueue(db, key="recover-stale")
         stale.state = outbox.SUBMITTED
         stale.provider_message_id = "pho_msg_old_submitted"
@@ -304,30 +306,34 @@ def test_restart_recovery_clears_leases_and_flags_stale_submitted_without_retry(
         stale.lease_until = None
         pending, _ = _enqueue(db, key="recover-pending", requires_approval=True)
         db.commit()
-        queued_id, stale_id, pending_id = queued.id, stale.id, pending.id
+        expired_id, live_id, stale_id, pending_id = expired.id, live.id, stale.id, pending.id
     finally:
         db.close()
 
+    # Even an old clear_leases=True call must never clear a live lease held elsewhere.
     summary = outbox.recover_outbox(clear_leases=True)
     assert summary["queued_leases_cleared"] >= 1
+    assert summary["live_leases_preserved"] >= 1
     assert summary["stale_submitted_marked_unknown"] == 1
 
     fake = SimpleNamespace(configured=True, send_text=AsyncMock(return_value={"id": "pho_msg_recovered"}))
     results = asyncio.run(outbox.dispatch_due_outbox(client=fake))
-    assert [r["id"] for r in results] == [queued_id]
+    assert [r["id"] for r in results] == [expired_id]
     assert fake.send_text.await_count == 1
-    assert fake.send_text.await_args.kwargs["idempotency_key"] == "recover-queued"
+    assert fake.send_text.await_args.kwargs["idempotency_key"] == "recover-expired"
 
     db = SessionLocal()
     try:
-        assert db.query(OutboxMessage).filter_by(id=queued_id).one().state == outbox.SUBMITTED
+        assert db.query(OutboxMessage).filter_by(id=expired_id).one().state == outbox.SUBMITTED
+        live_row = db.query(OutboxMessage).filter_by(id=live_id).one()
+        assert live_row.state == outbox.QUEUED and live_row.lease_until is not None
         stale_row = db.query(OutboxMessage).filter_by(id=stale_id).one()
         assert stale_row.state == outbox.UNKNOWN
         assert stale_row.last_error_code == "NO_DELIVERY_RECEIPT"
         assert db.query(OutboxMessage).filter_by(id=pending_id).one().state == outbox.PENDING_APPROVAL
     finally:
         db.close()
-    # Unknown is not retried on the next worker pass.
+    # Unknown is not retried on the next worker pass; the live lease is still not touched.
     assert asyncio.run(outbox.dispatch_due_outbox(client=fake)) == []
     assert fake.send_text.await_count == 1
 

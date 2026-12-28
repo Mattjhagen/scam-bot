@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..core import db_lease
 from ..core.database import SessionLocal
 from ..core.models import (
     Contact,
@@ -1092,6 +1093,9 @@ async def scheduler_worker_loop(interval: Optional[float] = None) -> None:
     poll = max(1.0, float(interval or getattr(settings, "FOLLOWUP_POLL_SECONDS", 10) or 10))
     while True:
         try:
+            if not db_lease.is_worker_leader():
+                await asyncio.sleep(poll)
+                continue
             recover_scheduled_actions()
             await run_due_actions()
         except asyncio.CancelledError:

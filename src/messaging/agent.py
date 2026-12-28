@@ -833,6 +833,12 @@ async def _process_generation_job_impl(db: Session, job_id: str) -> Optional[AIG
     use_outbox = bool(getattr(settings, "OUTBOX_ENABLED", True))
     # Safe handoff: hold the same per-conversation lock used by Manual/outbox, then
     # recheck AI mode and stale drafts before inserting any outbox row.
+    # Commit any pending context writes first so the separate database-lock connection
+    # is not blocked by this session's SQLite write transaction.
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
     async with outbox.conversation_dispatch_lock(conversation.id):
         try:
             db.expire_all()

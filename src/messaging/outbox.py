@@ -31,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..core import db_lease
 from ..core.database import SessionLocal
 from ..core.models import Conversation, ConversationMessage, OutboxMessage
 from ..core.security import log_event
@@ -174,20 +175,12 @@ def serialize(row: OutboxMessage) -> dict:
     }
 
 
-# Per-event-loop lock shared with Inbox mode changes and manual sends. It serializes provider
-# dispatch for one conversation against a switch to Manual mode, so an automated reply cannot
-# start after Manual mode takes effect. A dispatch already in flight finishes first.
-_DISPATCH_LOCKS: dict[tuple, asyncio.Lock] = {}
-
-
-def conversation_dispatch_lock(conversation_id: Any) -> asyncio.Lock:
-    loop_id = id(asyncio.get_running_loop())
-    key = (loop_id, conversation_id if conversation_id is not None else "none")
-    lock = _DISPATCH_LOCKS.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _DISPATCH_LOCKS[key] = lock
-    return lock
+# Database-backed per-conversation lock shared by outbox dispatch, Manual mode switches,
+# manual sends and scheduled follow-ups. It works across processes, not only in one event
+# loop. A dispatch already in flight finishes first; a switch that commits first cancels
+# queued automated rows so dispatch cannot claim them.
+def conversation_dispatch_lock(conversation_id: Any):
+    return db_lease.conversation_lock("outbox", conversation_id)
 
 
 def is_automated_row(row: OutboxMessage) -> bool:
@@ -404,14 +397,41 @@ async def dispatch_message(outbox_id: int, client: Any = None) -> Optional[dict]
         return await _dispatch_message_locked(outbox_id, client=client)
 
 
+async def _renew_claimed_lease(outbox_id: int, attempt_count: int) -> None:
+    """Keep a claim lease alive while a provider call is in flight."""
+    interval = max(2.0, float(getattr(settings, "OUTBOX_LEASE_SECONDS", 60) or 60) / 3.0)
+    while True:
+        await asyncio.sleep(interval)
+        db = SessionLocal()
+        try:
+            now = _utcnow()
+            lease = now + timedelta(seconds=max(1, int(getattr(settings, "OUTBOX_LEASE_SECONDS", 60) or 60)))
+            db.query(OutboxMessage).filter(
+                OutboxMessage.id == outbox_id,
+                OutboxMessage.state == QUEUED,
+                OutboxMessage.attempt_count == attempt_count,
+            ).update({OutboxMessage.lease_until: lease, OutboxMessage.updated_at: now}, synchronize_session=False)
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        finally:
+            db.close()
+
+
 async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Optional[dict]:
     """Claim and send one queued row. Caller must hold conversation_dispatch_lock."""
     db = SessionLocal()
+    heartbeat = None
     try:
         row = _claim(db, outbox_id)
         if row is None:
             current = db.query(OutboxMessage).filter_by(id=outbox_id).first()
             return serialize(current) if current is not None else None
+        claimed_attempt = int(row.attempt_count or 0)
+        heartbeat = asyncio.create_task(_renew_claimed_lease(outbox_id, claimed_attempt))
         # Race guard: never dispatch an automated reply after the conversation switched to Manual.
         # The mode switch holds the same lock, so any switch that has completed is visible here.
         if is_automated_row(row) and row.conversation_id:
@@ -472,9 +492,11 @@ async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Option
             client = getattr(agent_module, "photon_client", None)
         configured = bool(client is not None and getattr(client, "configured", False))
         payload = dict(row.payload_json or {})
+        provider_called = False
         try:
             if not configured:
                 raise RuntimeError("Photon is not configured")
+            provider_called = True
             if row.content_type == "attachment":
                 result = await client.send_attachment(
                     space_id=payload.get("space_id") or "",
@@ -490,6 +512,26 @@ async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Option
                     idempotency_key=row.idempotency_key,
                 )
         except Exception as exc:
+            db.expire_all()
+            current = db.query(OutboxMessage).filter_by(id=outbox_id).first()
+            if current is None:
+                return None
+            if int(current.attempt_count or 0) != claimed_attempt or current.state != QUEUED:
+                # This attempt lost its claim (operator cancel, Manual switch, or another
+                # worker took over after lease expiry). Never overwrite newer state.
+                if provider_called and current.state == CANCELLED:
+                    current.last_error_code = "CANCELLED_DURING_DISPATCH"
+                    current.last_error = "Cancellation raced with an in-flight provider request. Delivery may still occur."
+                    current.explanation = (
+                        "Cancellation was requested while a provider request was in flight. "
+                        "The message may still arrive."
+                    )
+                    _record_transition(current, UNKNOWN, "cancelled during in-flight provider request; may still arrive", actor="system")
+                    _sync_outbound_message(db, current)
+                    db.commit()
+                    db.refresh(current)
+                return serialize(current)
+            row = current
             _mark_error(row, exc, client_configured=configured)
             _sync_outbound_message(db, row)
             _notify_delivery_problem(db, row)
@@ -501,6 +543,29 @@ async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Option
             )
             return serialize(row)
 
+        # Fencing: apply the result only if this attempt still owns the claim.
+        db.expire_all()
+        current = db.query(OutboxMessage).filter_by(id=outbox_id).first()
+        if current is None:
+            return None
+        if int(current.attempt_count or 0) != claimed_attempt or current.state != QUEUED:
+            if current.state == CANCELLED:
+                now = _utcnow()
+                current.provider_message_id = str(result.get("id") or result.get("messageId") or "")[:200] or current.provider_message_id
+                current.last_error_code = "CANCELLED_DURING_DISPATCH"
+                current.last_error = "The provider accepted the request while cancellation was in flight. The message may still arrive."
+                current.explanation = (
+                    "Cancellation was requested while the provider request was in flight. The provider "
+                    "accepted the message, so it may still arrive. It will not be retried automatically."
+                )
+                _record_transition(current, UNKNOWN, "provider accepted during cancel race; may still arrive", actor="system")
+                _sync_outbound_message(db, current)
+                db.commit()
+                db.refresh(current)
+            else:
+                logger.warning("[OUTBOX] id=%s result discarded: claim ownership changed", outbox_id)
+            return serialize(current)
+        row = current
         now = _utcnow()
         result_dict = result if isinstance(result, dict) else {"raw": str(result)[:500]}
         status = str(result_dict.get("status") or "").lower()
@@ -535,6 +600,12 @@ async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Option
         logger.info("[OUTBOX] id=%s state=%s provider_id=%s", row.id, row.state, row.provider_message_id)
         return serialize(row)
     finally:
+        if heartbeat is not None:
+            heartbeat.cancel()
+            try:
+                await heartbeat
+            except (asyncio.CancelledError, Exception):
+                pass
         db.close()
 
 
@@ -569,29 +640,34 @@ async def dispatch_due_outbox(limit: Optional[int] = None, client: Any = None) -
     return results
 
 
-def recover_outbox(clear_leases: bool = True) -> dict:
-    """Startup/periodic recovery. Re-queues work stuck behind expired leases and flags
-    submitted messages without a receipt as unknown (never auto-retried)."""
+def recover_outbox(clear_leases: bool = False) -> dict:
+    """Startup/periodic recovery. Clears only EXPIRED leases and flags submitted
+    messages without a receipt as unknown (never auto-retried).
+
+    A live lease held by another worker is never cleared, even when ``clear_leases=True``
+    is passed by old callers. ``clear_leases`` is kept for API compatibility only.
+    """
     db = SessionLocal()
     try:
         now = _utcnow()
-        queued_lease_cleared = 0
-        if clear_leases:
-            queued_lease_cleared = (
-                db.query(OutboxMessage)
-                .filter(OutboxMessage.state == QUEUED, OutboxMessage.lease_until.isnot(None))
-                .update({OutboxMessage.lease_until: None, OutboxMessage.updated_at: now}, synchronize_session=False)
+        live_leases = (
+            db.query(OutboxMessage)
+            .filter(
+                OutboxMessage.state == QUEUED,
+                OutboxMessage.lease_until.isnot(None),
+                OutboxMessage.lease_until >= now,
             )
-        else:
-            queued_lease_cleared = (
-                db.query(OutboxMessage)
-                .filter(
-                    OutboxMessage.state == QUEUED,
-                    OutboxMessage.lease_until.isnot(None),
-                    OutboxMessage.lease_until < now,
-                )
-                .update({OutboxMessage.lease_until: None, OutboxMessage.updated_at: now}, synchronize_session=False)
+            .count()
+        )
+        queued_lease_cleared = (
+            db.query(OutboxMessage)
+            .filter(
+                OutboxMessage.state == QUEUED,
+                OutboxMessage.lease_until.isnot(None),
+                OutboxMessage.lease_until < now,
             )
+            .update({OutboxMessage.lease_until: None, OutboxMessage.updated_at: now}, synchronize_session=False)
+        )
         stale_unknown = 0
         stale_after = int(getattr(settings, "OUTBOX_STALE_SUBMITTED_SECONDS", 3600) or 0)
         if stale_after > 0:
@@ -617,6 +693,7 @@ def recover_outbox(clear_leases: bool = True) -> dict:
         counts = {state: db.query(OutboxMessage).filter_by(state=state).count() for state in ALL_STATES}
         summary = {
             "queued_leases_cleared": int(queued_lease_cleared or 0),
+            "live_leases_preserved": int(live_leases or 0),
             "stale_submitted_marked_unknown": stale_unknown,
             "counts": counts,
         }
@@ -821,7 +898,10 @@ async def outbox_worker_loop(interval: Optional[float] = None) -> None:
     poll = max(1.0, float(interval or getattr(settings, "OUTBOX_POLL_SECONDS", 5) or 5))
     while True:
         try:
-            recover_outbox(clear_leases=False)
+            if not db_lease.is_worker_leader():
+                await asyncio.sleep(poll)
+                continue
+            recover_outbox()
             await dispatch_due_outbox()
         except asyncio.CancelledError:
             raise

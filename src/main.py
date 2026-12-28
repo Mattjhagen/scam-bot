@@ -31,6 +31,7 @@ from .api.notification_routes import router as notification_router
 from .core.cf_access import cloudflare_access_middleware
 from .core.log_redaction import install_log_redaction
 from .core.security import security_middleware
+from .core import db_lease
 from .messaging.personas import seed_personas
 from .messaging.agent import resume_pending_webhook_events, resume_pending_generation_jobs
 from .messaging import outbox, scheduler
@@ -54,6 +55,32 @@ async def lifespan(app: FastAPI):
 
         validate_startup()
     init_db()
+    schema_report = getattr(__import__("src.core.database", fromlist=["LAST_SCHEMA_REPORT"]), "LAST_SCHEMA_REPORT", {})
+    if schema_report.get("upgraded"):
+        logger.info("[STARTUP] Schema compatibility upgrades: %s", schema_report["upgraded"])
+    # Push secret/configuration checks. In production a missing or changed key never
+    # silently replaces existing subscriptions; startup fails with a clear code list.
+    try:
+        from .notifications import push as _push_check
+        push_errors = _push_check.validate_startup_configuration(require_database=True)
+        if push_errors:
+            message = "Push notification configuration is not safe to start: " + ", ".join(push_errors)
+            if settings.ENV == "production":
+                logger.error("[STARTUP] %s", message)
+                raise RuntimeError(message)
+            logger.warning("[STARTUP] %s", message)
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        logger.warning("[STARTUP] Push configuration check failed: %s", type(exc).__name__)
+    # Worker leadership: one live database lease runs background dispatch loops. Other
+    # API processes continue to serve requests. This is a database lease, not an env flag.
+    try:
+        leader = db_lease.claim_worker_leader()
+        logger.info("[STARTUP] Worker leader lease acquired: %s (%s)", leader, db_lease.INSTANCE_ID)
+    except Exception as exc:
+        logger.warning("[STARTUP] Worker leader lease failed: %s", type(exc).__name__)
+    leader_task = asyncio.create_task(db_lease.leader_heartbeat_loop())
     db = SessionLocal()
     try:
         result = scam_database.seed_database(db)
@@ -62,10 +89,10 @@ async def lifespan(app: FastAPI):
         logger.info("[STARTUP] Personas: %s", persona_result)
     finally:
         db.close()
-    # Recover the outbox after a restart: release leases held by a dead worker and flag
-    # stale submissions as unknown. Never retries uncertain outcomes automatically.
+    # Recover the outbox after a restart: release only expired leases held by a dead
+    # worker and flag stale submissions as unknown. Never retries uncertain outcomes.
     try:
-        logger.info("[STARTUP] Outbox recovery: %s", outbox.recover_outbox(clear_leases=True))
+        logger.info("[STARTUP] Outbox recovery: %s", outbox.recover_outbox())
     except Exception as exc:
         logger.warning("[STARTUP] Outbox recovery failed: %s", type(exc).__name__)
     # AI generation jobs: hold uncertain in-flight calls for review, then resume
@@ -97,7 +124,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        for task in (resume_task, resume_jobs_task, outbox_task, generation_task, scheduler_task, notification_task):
+        for task in (resume_task, resume_jobs_task, outbox_task, generation_task, scheduler_task, notification_task, leader_task):
             if task is None:
                 continue
             if not task.done():

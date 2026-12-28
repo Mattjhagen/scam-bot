@@ -12,10 +12,12 @@ import asyncio
 import logging
 import time
 import uuid
+
+from ..core import db_lease
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -70,18 +72,9 @@ async def _sleep(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
-_GENERATION_LOCKS: dict[tuple, asyncio.Lock] = {}
-
-
-def conversation_generation_lock(conversation_id: Any) -> asyncio.Lock:
-    """Serialize generation per conversation inside one process/event loop."""
-    loop_id = id(asyncio.get_running_loop())
-    key = (loop_id, conversation_id)
-    lock = _GENERATION_LOCKS.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _GENERATION_LOCKS[key] = lock
-    return lock
+def conversation_generation_lock(conversation_id: Any):
+    """Database-backed per-conversation generation lock (works across processes)."""
+    return db_lease.conversation_lock("generation", conversation_id)
 
 
 def modal_mode() -> bool:
@@ -341,7 +334,17 @@ def recover_generation_jobs() -> dict:
     db = SessionLocal()
     try:
         now = _utcnow()
-        running = db.query(AIGenerationJob).filter_by(state=RUNNING).all()
+        # Only inspect running jobs whose lease has expired or was never set. A job with
+        # an unexpired lease belongs to a live worker and must not be changed at startup.
+        live_running = db.query(AIGenerationJob).filter(
+            AIGenerationJob.state == RUNNING,
+            AIGenerationJob.lease_until.isnot(None),
+            AIGenerationJob.lease_until >= now,
+        ).count()
+        running = db.query(AIGenerationJob).filter(
+            AIGenerationJob.state == RUNNING,
+            or_(AIGenerationJob.lease_until.is_(None), AIGenerationJob.lease_until < now),
+        ).all()
         requeued = 0
         unknown = 0
         for job in running:
@@ -368,16 +371,27 @@ def recover_generation_jobs() -> dict:
                 job.next_attempt_at = now
                 job.updated_at = now
                 requeued += 1
-        # Queued jobs must not keep a dead lease.
+        # Clear only EXPIRED leases. A live lease belongs to another worker.
+        live_queued = db.query(AIGenerationJob).filter(
+            AIGenerationJob.state.in_((QUEUED, RETRY_WAIT)),
+            AIGenerationJob.lease_until.isnot(None),
+            AIGenerationJob.lease_until >= now,
+        ).count()
         cleared = (
             db.query(AIGenerationJob)
-            .filter(AIGenerationJob.state.in_((QUEUED, RETRY_WAIT)), AIGenerationJob.lease_until.isnot(None))
+            .filter(
+                AIGenerationJob.state.in_((QUEUED, RETRY_WAIT)),
+                AIGenerationJob.lease_until.isnot(None),
+                AIGenerationJob.lease_until < now,
+            )
             .update({AIGenerationJob.lease_until: None, AIGenerationJob.updated_at: now}, synchronize_session=False)
         )
         db.commit()
         return {
             "running_requeued": requeued,
             "running_unknown_held_for_review": unknown,
+            "live_running_leases_preserved": int(live_running or 0),
+            "live_queued_leases_preserved": int(live_queued or 0),
             "leases_cleared": int(cleared or 0),
         }
     finally:
@@ -545,6 +559,7 @@ def _claim_job(db: Session, job_id: str) -> Optional[AIGenerationJob]:
             AIGenerationJob.job_id == job_id,
             AIGenerationJob.state.in_((QUEUED, RETRY_WAIT)),
             (AIGenerationJob.next_attempt_at.is_(None)) | (AIGenerationJob.next_attempt_at <= now),
+            (AIGenerationJob.lease_until.is_(None)) | (AIGenerationJob.lease_until < now),
         )
         .update(
             {
@@ -1065,6 +1080,9 @@ async def generation_worker_loop(interval: Optional[float] = None) -> None:
     poll = max(1.0, float(interval or _cfg("AI_GENERATION_POLL_SECONDS", 5) or 5))
     while True:
         try:
+            if not db_lease.is_worker_leader():
+                await asyncio.sleep(poll)
+                continue
             await agent_module.resume_pending_generation_jobs(
                 limit=max(1, int(_cfg("AI_GENERATION_BATCH_SIZE", 10) or 10)),
             )

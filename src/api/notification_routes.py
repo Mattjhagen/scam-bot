@@ -60,14 +60,29 @@ def _actor(request: Request, fallback: str = "dashboard-operator") -> str:
 
 def _status_payload(db: Session, request: Request, alerts_limit: int = 20) -> dict:
     owner = push.owner_from_request(request)
+    settings_payload = push.serialize_settings(db, owner=owner)
+    try:
+        # Persist a new per-owner settings row so this owner is known for system alerts.
+        db.commit()
+    except Exception:
+        db.rollback()
     return {
-        "settings": push.serialize_settings(db),
+        "owner_scope": settings_payload.get("owner_scope"),
+        "settings": settings_payload,
         "subscriptions": push.list_subscriptions(db, owner),
-        "alerts": push.list_alerts(db, limit=alerts_limit),
+        "alerts": push.list_alerts(db, limit=alerts_limit, owner=owner),
         "server": {
             "push_configured": push.push_configured(),
             "vapid_public_key": push.vapid_public_key() if push.push_configured() else "",
+            "vapid_validation": {
+                "ok": push.push_configured(),
+                "pair_match": push.validate_vapid_configuration()["pair_match"],
+                "subject_valid": push.validate_vapid_configuration()["subject_valid"],
+                "errors": push.validate_vapid_configuration()["errors"],
+            },
+            "encryption_key": push.push_secret_status(),
             "delivery_guaranteed": False,
+            "delivery_acknowledgement_note": push.DELIVERY_ACK_NOTE,
             "permission_note": "Browser permission and device registration are separate. Permission granted does not guarantee display.",
             "privacy_note": push.PRIVATE_PUSH_NOTE,
         },
@@ -82,6 +97,7 @@ def get_notification_status(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/api/notifications/alerts", dependencies=[Depends(_auth)])
 def get_notification_alerts(
+    request: Request,
     limit: int = Query(50, ge=1, le=200),
     unread_only: bool = False,
     event_type: Optional[str] = None,
@@ -89,19 +105,26 @@ def get_notification_alerts(
 ):
     if event_type and event_type not in push.EVENT_TYPES:
         raise HTTPException(status_code=422, detail="Unknown notification event type")
-    return push.list_alerts(db, limit=limit, unread_only=unread_only, event_type=event_type)
+    return push.list_alerts(
+        db, limit=limit, unread_only=unread_only, event_type=event_type,
+        owner=push.owner_from_request(request),
+    )
 
 
 @router.post("/api/notifications/alerts/read", dependencies=[Depends(_auth)])
-def read_notification_alerts(payload: ReadRequest, db: Session = Depends(get_db)):
-    updated = push.mark_alerts_read(db, payload.alert_ids, all_alerts=bool(payload.all))
-    return {"updated": updated, "unread": push.list_alerts(db, limit=1)["unread"]}
+def read_notification_alerts(payload: ReadRequest, request: Request, db: Session = Depends(get_db)):
+    owner = push.owner_from_request(request)
+    updated = push.mark_alerts_read(db, payload.alert_ids, all_alerts=bool(payload.all), owner=owner)
+    return {"updated": updated, "unread": push.list_alerts(db, limit=1, owner=owner)["unread"]}
 
 
 @router.patch("/api/notifications/settings", dependencies=[Depends(_auth)])
 def update_notification_settings(payload: SettingsRequest, request: Request, db: Session = Depends(get_db)):
     try:
-        return push.update_settings(db, payload.model_dump(exclude_unset=True), actor=_actor(request))
+        return push.update_settings(
+            db, payload.model_dump(exclude_unset=True), actor=_actor(request),
+            owner=push.owner_from_request(request),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -109,17 +132,23 @@ def update_notification_settings(payload: SettingsRequest, request: Request, db:
 @router.post("/api/notifications/silence", dependencies=[Depends(_auth)])
 def change_notification_silence(payload: SilenceRequest, request: Request, db: Session = Depends(get_db)):
     try:
-        return push.set_silence(db, payload.model_dump(exclude_unset=True), actor=_actor(request))
+        return push.set_silence(
+            db, payload.model_dump(exclude_unset=True), actor=_actor(request),
+            owner=push.owner_from_request(request),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
 
 @router.post("/api/notifications/subscriptions", status_code=201, dependencies=[Depends(_auth)])
 def register_notification_device(payload: SubscriptionRequest, request: Request, db: Session = Depends(get_db)):
-    if not push.push_configured():
+    if not push.push_configured() or not push.push_secret_status()["configured"]:
         raise HTTPException(
             status_code=503,
-            detail="Push notifications are not configured on the server. Set PUSH_VAPID_PRIVATE_KEY, PUSH_VAPID_PUBLIC_KEY and PUSH_VAPID_SUBJECT.",
+            detail=(
+                "Push notifications are not configured safely on the server. Check the VAPID pair, "
+                "VAPID contact subject and the dedicated SETTINGS_SECRET_KEY."
+            ),
         )
     body = payload.model_dump(exclude_none=True)
     if body.get("subscription") is None and (body.get("endpoint") or body.get("keys")):
@@ -138,6 +167,8 @@ def register_notification_device(payload: SubscriptionRequest, request: Request,
         raise HTTPException(status_code=409, detail="This device is registered to another operator. Remove it from that account first.")
     if error == "too_many_registered_devices":
         raise HTTPException(status_code=409, detail="This operator already has the maximum of 10 registered devices.")
+    if error == "encryption_key_unavailable":
+        raise HTTPException(status_code=503, detail="Push subscription encryption is not configured on the server.")
     if error:
         raise HTTPException(status_code=409, detail="Device registration conflicted. Try again.")
     return serialized
@@ -154,7 +185,9 @@ def remove_notification_device(subscription_id: str, request: Request, db: Sessi
 @router.post("/api/notifications/test", dependencies=[Depends(_auth)])
 def send_test_notification(request: Request, db: Session = Depends(get_db)):
     """Create a private test alert. It still follows master, silence and quiet hours."""
-    alert = push.create_test_alert(db, actor=_actor(request))
+    alert = push.create_test_alert(
+        db, actor=_actor(request), owner=push.owner_from_request(request),
+    )
     return {
         "alert": push.serialize_alert(alert) if alert is not None else None,
         "delivery_guaranteed": False,

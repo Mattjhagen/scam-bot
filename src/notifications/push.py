@@ -1,18 +1,21 @@
-"""Private Web Push notifications, alert history and operator silence controls.
+"""Private Web Push notifications, owner-scoped alerts, silence and delivery.
 
 Design:
-- Alerts are always written to the authenticated dashboard alert history. Silencing or
-  turning push off never stops message processing, scheduled jobs or alert creation.
-- Push payloads are generic and contain no message text, phone number, verification code
-  or case detail. The notification click opens a same-origin dashboard view.
-- Browser push endpoints and encryption keys are encrypted at rest with the existing
-  settings key. They are never returned by the API.
-- Only known push-service hosts are accepted. A subscription is checked by its opaque
-  server-issued id and owner before removal.
-- VAPID private keys and push credentials stay in server environment variables. The public
-  VAPID key is served at runtime to an authenticated dashboard.
-- Web Push is best effort. Device settings, browser support and connectivity can prevent
-  display. Delivery is never guaranteed.
+- Alerts are always written to the authenticated dashboard alert history for the
+  verified owner. Silencing or turning push off never stops message processing,
+  scheduled jobs or alert creation.
+- Settings, silence, quiet hours, event preferences, alerts, read state, subscriptions
+  and push dispatch are scoped to the server-derived owner. Client-supplied owner
+  fields are never read.
+- API-key-only access maps to one shared owner (``api-key-operator``). It is not
+  per-user isolation and is documented that way.
+- Subscription endpoint and keys are encrypted at rest with a dedicated key derived
+  from SETTINGS_SECRET_KEY. Production refuses to fall back to a hardcoded value and
+  never deletes subscriptions it cannot decrypt.
+- Push payloads are generic and contain no message text, phone number, verification
+  code or case detail.
+- Web Push is best effort. A 2xx from a push service is acceptance by that service,
+  not proof that the device displayed the notification.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import re
 import secrets
 import struct
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
@@ -41,11 +45,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..core import ai_config, cf_access
+from ..core import cf_access, db_lease
 from ..core.database import SessionLocal
 from ..core.models import NotificationSettings, OperatorAlert, PushSubscription
 
 logger = logging.getLogger("scambot.notifications")
+
+DEFAULT_OWNER = "api-key-operator"
+DEV_FALLBACK_SECRET = "packieai-local-push-dev-only"
+PUSH_KEY_CONTEXT = "packieai-push-subscriptions:"
 
 # --- Event definitions (private, generic copy; no message content) -------------------------
 
@@ -109,6 +117,12 @@ PRIVATE_PUSH_NOTE = (
     "never include message text, phone numbers, verification codes or case details."
 )
 
+DELIVERY_ACK_NOTE = (
+    "A 2xx response from a push service means the service accepted the request. It does "
+    "not confirm that the device displayed the notification."
+)
+
+
 # --- Small helpers -------------------------------------------------------------------------
 
 
@@ -171,6 +185,11 @@ def _valid_timezone(value: Any) -> Optional[str]:
     return text
 
 
+def normalize_owner(owner: Any) -> str:
+    value = " ".join(str(owner or "").split())[:200]
+    return value or DEFAULT_OWNER
+
+
 # --- VAPID and Web Push wire format ---------------------------------------------------------
 
 
@@ -203,36 +222,110 @@ def _load_vapid_private_key(value: Optional[str] = None):
     return key
 
 
-def vapid_public_key() -> str:
-    configured = str(_cfg("PUSH_VAPID_PUBLIC_KEY", "") or "").strip()
-    if configured:
-        return configured
-    try:
-        key = _load_vapid_private_key()
-    except Exception:
-        return ""
-    public = key.public_key().public_bytes(
+def _derived_vapid_public(private_key) -> str:
+    public = private_key.public_key().public_bytes(
         serialization.Encoding.X962,
         serialization.PublicFormat.UncompressedPoint,
     )
     return _b64url_encode(public)
 
 
+def _valid_vapid_subject(subject: Any) -> bool:
+    text = str(subject or "").strip()
+    if not text or len(text) > 300:
+        return False
+    if text.lower().startswith("mailto:"):
+        address = text[7:].strip()
+        if "@" not in address:
+            return False
+        domain = address.rsplit("@", 1)[1].lower().rstrip(".")
+        return bool(domain) and "." in domain and not domain.endswith(".local") and domain != "localhost"
+    if text.lower().startswith("https://"):
+        try:
+            parsed = urlsplit(text)
+        except ValueError:
+            return False
+        return bool(parsed.hostname and parsed.scheme == "https")
+    return False
+
+
+def validate_vapid_configuration() -> dict:
+    """Validate VAPID key pair and contact subject. Returns codes only, never key material."""
+    result = {
+        "enabled": bool(_cfg("PUSH_NOTIFICATIONS_ENABLED", True)),
+        "private_key_loaded": False,
+        "pair_match": False,
+        "public_key_configured": bool(str(_cfg("PUSH_VAPID_PUBLIC_KEY", "") or "").strip()),
+        "subject_valid": False,
+        "errors": [],
+        "warnings": [],
+    }
+    if not result["enabled"]:
+        result["warnings"].append("push_disabled")
+        return result
+    private_warning = None
+    try:
+        private_key = _load_vapid_private_key()
+        result["private_key_loaded"] = True
+    except Exception:
+        private_key = None
+        result["errors"].append("vapid_private_key_missing_or_invalid")
+        private_warning = "vapid_private_key_missing_or_invalid"
+    configured_public = str(_cfg("PUSH_VAPID_PUBLIC_KEY", "") or "").strip()
+    if private_key is not None:
+        derived = _derived_vapid_public(private_key)
+        if configured_public:
+            try:
+                decoded = _b64url_decode(configured_public)
+                if len(decoded) != 65 or decoded[0] != 0x04:
+                    result["errors"].append("vapid_public_key_invalid")
+                elif not hmac.compare_digest(configured_public.rstrip("="), derived.rstrip("=")):
+                    result["errors"].append("vapid_pair_mismatch")
+                else:
+                    result["pair_match"] = True
+            except Exception:
+                result["errors"].append("vapid_public_key_invalid")
+        else:
+            # The public key can be derived from the private key; this is still a valid pair.
+            result["pair_match"] = True
+            result["warnings"].append("vapid_public_key_derived_from_private")
+    subject = str(_cfg("PUSH_VAPID_SUBJECT", "") or "").strip()
+    result["subject_valid"] = _valid_vapid_subject(subject)
+    if not result["subject_valid"]:
+        result["errors"].append("vapid_subject_invalid")
+    if private_warning and not result["errors"]:
+        result["errors"].append(private_warning)
+    return result
+
+
+def vapid_public_key() -> str:
+    """Return the public key that matches the private key. Never returns private material."""
+    try:
+        private_key = _load_vapid_private_key()
+    except Exception:
+        return ""
+    return _derived_vapid_public(private_key)
+
+
 def push_configured() -> bool:
     if not _cfg("PUSH_NOTIFICATIONS_ENABLED", True):
         return False
-    try:
-        _load_vapid_private_key()
-    except Exception:
-        return False
-    return bool(vapid_public_key() and str(_cfg("PUSH_VAPID_SUBJECT", "") or "").strip())
+    validation = validate_vapid_configuration()
+    return bool(
+        validation["private_key_loaded"]
+        and validation["pair_match"]
+        and validation["subject_valid"]
+        and not validation["errors"]
+    )
 
 
 def _vapid_authorization(endpoint: str, private_key, public_b64: str) -> str:
     parsed = urlsplit(endpoint)
     audience = f"{parsed.scheme}://{parsed.netloc}"
     now = int(time.time())
-    subject = str(_cfg("PUSH_VAPID_SUBJECT", "") or "mailto:admin@packieai.local").strip()
+    subject = str(_cfg("PUSH_VAPID_SUBJECT", "") or "").strip()
+    if not subject:
+        subject = "mailto:admin@packieai.local"
     token = jwt.encode(
         {"aud": audience, "exp": now + 12 * 3600, "sub": subject},
         private_key,
@@ -296,15 +389,13 @@ def send_web_push(
     auth: str,
     payload: dict,
     *,
-    timeout: float = 10.0,
+    timeout: Optional[float] = None,
 ) -> int:
     """Send one encrypted Web Push. Network failures raise PushSendError."""
     if not _valid_push_endpoint(endpoint):
         raise PushSendError("Endpoint is not an allowed push service", 400)
     private_key = _load_vapid_private_key()
-    public_b64 = vapid_public_key()
-    if not public_b64:
-        raise PushSendError("VAPID public key is missing", 500)
+    public_b64 = _derived_vapid_public(private_key)
     body = encrypt_web_push_payload(
         json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8"),
         p256dh, auth,
@@ -316,8 +407,17 @@ def send_web_push(
         "TTL": "300",
         "Urgency": "normal",
     }
+    effective_timeout = float(
+        timeout if timeout is not None else (_cfg("PUSH_SEND_TIMEOUT_SECONDS", 10) or 10)
+    )
+    effective_timeout = max(1.0, min(30.0, effective_timeout))
+    connect_timeout = min(effective_timeout, max(1.0, float(_cfg("PUSH_CONNECT_TIMEOUT_SECONDS", 5) or 5)))
     try:
-        response = httpx.post(endpoint, content=body, headers=headers, timeout=timeout, follow_redirects=False)
+        response = httpx.post(
+            endpoint, content=body, headers=headers,
+            timeout=httpx.Timeout(effective_timeout, connect=connect_timeout),
+            follow_redirects=False,
+        )
     except httpx.HTTPError as exc:
         raise PushSendError(f"Push transport failed ({type(exc).__name__})") from exc
     if response.status_code not in (200, 201, 202, 204):
@@ -346,6 +446,146 @@ def _valid_push_endpoint(endpoint: Any) -> bool:
     return any(host.endswith(suffix) and host != suffix[1:] for suffix in allowed_suffixes) and bool(parsed.path and parsed.path != "/")
 
 
+# --- Subscription secret encryption ---------------------------------------------------------
+
+
+class PushKeyError(RuntimeError):
+    """Raised when push subscription encryption is unavailable or decrypt fails."""
+
+
+def push_secret_status() -> dict:
+    """Describe the key source without exposing the key value."""
+    env = str(_cfg("ENV", "") or "").lower()
+    production = env == "production"
+    min_len = max(8, int(_cfg("PUSH_SECRET_MIN_LENGTH", 32) or 32))
+    configured = str(_cfg("SETTINGS_SECRET_KEY", "") or "").strip()
+    if configured:
+        if len(configured) < min_len:
+            if production:
+                return {
+                    "configured": False, "source": "settings_secret_key_too_short",
+                    "insecure_fallback": False, "required_min_length": min_len,
+                }
+            return {
+                "configured": True, "source": "settings_secret_key_short_dev",
+                "insecure_fallback": True, "required_min_length": min_len,
+            }
+        return {
+            "configured": True, "source": "settings_secret_key",
+            "insecure_fallback": False, "required_min_length": min_len,
+        }
+    if production:
+        return {
+            "configured": False, "source": "missing_settings_secret_key",
+            "insecure_fallback": False, "required_min_length": min_len,
+        }
+    if str(_cfg("API_KEY", "") or "").strip():
+        return {
+            "configured": True, "source": "api_key_dev_fallback",
+            "insecure_fallback": True, "required_min_length": min_len,
+        }
+    return {
+        "configured": True, "source": "development_fallback",
+        "insecure_fallback": True, "required_min_length": min_len,
+    }
+
+
+def _push_secret_material() -> Optional[str]:
+    status = push_secret_status()
+    if not status["configured"]:
+        return None
+    configured = str(_cfg("SETTINGS_SECRET_KEY", "") or "").strip()
+    if configured:
+        return configured
+    if str(_cfg("API_KEY", "") or "").strip():
+        return str(_cfg("API_KEY", "")).strip()
+    return DEV_FALLBACK_SECRET
+
+
+def _push_fernet():
+    from cryptography.fernet import Fernet
+
+    material = _push_secret_material()
+    if not material:
+        raise PushKeyError("push encryption key is not configured")
+    digest = hashlib.sha256((PUSH_KEY_CONTEXT + material).encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_subscription_secret(value: Optional[str]) -> Optional[str]:
+    if value is None or value == "":
+        return None
+    try:
+        return _push_fernet().encrypt(str(value).encode("utf-8")).decode("utf-8")
+    except PushKeyError as exc:
+        raise ValueError("Push subscription encryption is not configured on the server.") from exc
+
+
+def decrypt_subscription_secret(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    try:
+        return _push_fernet().decrypt(str(value).encode("utf-8")).decode("utf-8")
+    except PushKeyError as exc:
+        raise PushKeyError("push_encryption_key_unavailable") from exc
+    except Exception as exc:
+        raise PushKeyError("subscription_decryption_failed") from exc
+
+
+def validate_startup_configuration(require_database: bool = False) -> list[str]:
+    """Return safe error codes for startup. Never includes secret values."""
+    errors: list[str] = []
+    enabled = bool(_cfg("PUSH_NOTIFICATIONS_ENABLED", True))
+    production = str(_cfg("ENV", "") or "").lower() == "production"
+    secret = push_secret_status()
+    has_stored = False
+    stored_unreadable = 0
+    db = None
+    if require_database:
+        try:
+            db = SessionLocal()
+            rows = (
+                db.query(PushSubscription)
+                .filter(PushSubscription.endpoint_encrypted.isnot(None))
+                .all()
+            )
+            has_stored = bool(rows)
+            if secret["configured"]:
+                for row in rows:
+                    try:
+                        if not decrypt_subscription_secret(row.endpoint_encrypted):
+                            stored_unreadable += 1
+                    except PushKeyError:
+                        stored_unreadable += 1
+        except Exception:
+            db = None
+        finally:
+            if db is not None:
+                db.close()
+    if enabled:
+        if not secret["configured"]:
+            errors.append(secret["source"])
+        elif production and secret.get("insecure_fallback"):
+            errors.append("dedicated_settings_secret_key_required")
+        if production:
+            vapid = validate_vapid_configuration()
+            for code in vapid["errors"]:
+                if code not in errors:
+                    errors.append(code)
+            if not vapid["pair_match"] and "vapid_pair_mismatch" not in errors:
+                errors.append("vapid_pair_mismatch")
+        else:
+            vapid = validate_vapid_configuration()
+            if vapid["private_key_loaded"] and not vapid["pair_match"]:
+                errors.append("vapid_pair_mismatch")
+    if has_stored:
+        if not secret["configured"]:
+            errors.append("existing_subscriptions_need_secret_key")
+        elif stored_unreadable:
+            errors.append("existing_subscription_key_mismatch")
+    return errors
+
+
 # --- Subscription storage ------------------------------------------------------------------
 
 
@@ -354,17 +594,17 @@ def _endpoint_hash(endpoint: str) -> str:
 
 
 def owner_from_request(request=None) -> str:
-    """Return the operator identity used to scope device removal. Never trusts bare headers."""
+    """Return the server-derived operator identity. Never trusts client-supplied owner fields."""
     if request is not None:
         email = getattr(getattr(request, "state", None), "cf_access_email", None)
         if email:
-            return str(email)[:200]
+            return normalize_owner(email)
     if cf_access.has_verified_access():
         claims = cf_access.current_access_context().get("claims") or {}
         identity = claims.get("email") or claims.get("sub") or claims.get("common_name")
         if identity:
-            return str(identity)[:200]
-    return "api-key-operator"
+            return normalize_owner(identity)
+    return DEFAULT_OWNER
 
 
 def serialize_subscription(row: PushSubscription) -> dict:
@@ -385,7 +625,7 @@ def serialize_subscription(row: PushSubscription) -> dict:
 def list_subscriptions(db: Session, owner: str) -> list[dict]:
     rows = (
         db.query(PushSubscription)
-        .filter_by(owner=owner)
+        .filter_by(owner=normalize_owner(owner))
         .order_by(PushSubscription.id.desc())
         .all()
     )
@@ -422,12 +662,15 @@ def register_subscription(
     *,
     user_agent: Optional[str] = None,
 ) -> tuple[Optional[dict], Optional[str]]:
-    """Register or refresh a device. Returns (serialized, error_code)."""
+    """Register or refresh a device. Returns (serialized, error_code). Owner is server-derived."""
     try:
         endpoint, p256dh, auth = _validate_subscription_payload(payload)
     except ValueError as exc:
         raise ValueError(str(exc))
-    owner = str(owner or "api-key-operator")[:200]
+    owner = normalize_owner(owner)
+    secret_status = push_secret_status()
+    if not secret_status["configured"]:
+        return None, "encryption_key_unavailable"
     endpoint_hash = _endpoint_hash(endpoint)
     label = str((payload or {}).get("label") or "Browser device").strip()[:80] or "Browser device"
     label = re.sub(r"[\x00-\x1f\x7f]", "", label)
@@ -449,9 +692,12 @@ def register_subscription(
         created_at=now,
     )
     row.owner = owner
-    row.endpoint_encrypted = ai_config.encrypt_key(endpoint)
-    row.p256dh_encrypted = ai_config.encrypt_key(p256dh)
-    row.auth_encrypted = ai_config.encrypt_key(auth)
+    try:
+        row.endpoint_encrypted = encrypt_subscription_secret(endpoint)
+        row.p256dh_encrypted = encrypt_subscription_secret(p256dh)
+        row.auth_encrypted = encrypt_subscription_secret(auth)
+    except ValueError:
+        return None, "encryption_key_unavailable"
     row.label = label
     row.user_agent = str(user_agent or "")[:300] or None
     row.updated_at = now
@@ -474,7 +720,7 @@ def remove_subscription(db: Session, subscription_id: str, owner: str) -> Option
     """Revoke a device and erase its encrypted endpoint and keys. Owner-scoped."""
     row = (
         db.query(PushSubscription)
-        .filter_by(subscription_id=str(subscription_id or "").strip(), owner=str(owner or "")[:200])
+        .filter_by(subscription_id=str(subscription_id or "").strip(), owner=normalize_owner(owner))
         .filter(PushSubscription.disabled_at.is_(None))
         .first()
     )
@@ -491,19 +737,20 @@ def remove_subscription(db: Session, subscription_id: str, owner: str) -> Option
     return serialize_subscription(row)
 
 
-# --- Settings, silence and quiet hours ------------------------------------------------------
+# --- Per-owner settings, silence and quiet hours --------------------------------------------
 
 
-def get_settings_row(db: Session) -> NotificationSettings:
-    row = db.query(NotificationSettings).filter_by(id=1).first()
+def get_settings_row(db: Session, owner: str = DEFAULT_OWNER) -> NotificationSettings:
+    owner = normalize_owner(owner)
+    row = db.query(NotificationSettings).filter_by(owner=owner).first()
     if row is None:
-        row = NotificationSettings(id=1, master_enabled=True, event_preferences={})
+        row = NotificationSettings(owner=owner, master_enabled=True, event_preferences={})
         try:
             with db.begin_nested():
                 db.add(row)
                 db.flush()
         except IntegrityError:
-            row = db.query(NotificationSettings).filter_by(id=1).first()
+            row = db.query(NotificationSettings).filter_by(owner=owner).first()
     return row
 
 
@@ -570,12 +817,15 @@ def evaluate_suppression(
     return False, "pending", None
 
 
-def serialize_settings(db: Session, now: Optional[datetime] = None) -> dict:
+def serialize_settings(db: Session, now: Optional[datetime] = None, *, owner: str = DEFAULT_OWNER) -> dict:
     now = _aware(now or _utcnow())
-    row = get_settings_row(db)
+    owner = normalize_owner(owner)
+    row = get_settings_row(db, owner)
     silence = silence_status(row, now)
     quiet = is_quiet_now(row, now)
+    vapid = validate_vapid_configuration()
     return {
+        "owner_scope": "verified_owner" if owner != DEFAULT_OWNER else "shared_api_key_owner",
         "master_enabled": bool(row.master_enabled),
         "event_preferences": event_preferences(row),
         "events": [
@@ -597,6 +847,13 @@ def serialize_settings(db: Session, now: Optional[datetime] = None) -> dict:
         },
         "quiet_active_now": quiet,
         "push_server_configured": push_configured(),
+        "push_encryption_key": push_secret_status(),
+        "vapid_validation": {
+            "ok": push_configured(),
+            "pair_match": vapid["pair_match"],
+            "subject_valid": vapid["subject_valid"],
+            "errors": vapid["errors"],
+        },
         "server_time": now.isoformat(),
         "delivery_guaranteed": False,
         "privacy_note": PRIVATE_PUSH_NOTE,
@@ -605,10 +862,14 @@ def serialize_settings(db: Session, now: Optional[datetime] = None) -> dict:
     }
 
 
-def update_settings(db: Session, payload: dict, actor: str = "operator", now: Optional[datetime] = None) -> dict:
+def update_settings(
+    db: Session, payload: dict, actor: str = "operator", now: Optional[datetime] = None,
+    *, owner: str = DEFAULT_OWNER,
+) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Settings payload must be an object")
-    row = get_settings_row(db)
+    owner = normalize_owner(owner)
+    row = get_settings_row(db, owner)
     if "master_enabled" in payload:
         row.master_enabled = bool(payload["master_enabled"])
     if "event_preferences" in payload:
@@ -642,16 +903,18 @@ def update_settings(db: Session, payload: dict, actor: str = "operator", now: Op
     row.updated_at = _aware(now or _utcnow())
     row.updated_by = str(actor or "operator")[:120]
     db.commit()
-    return serialize_settings(db, now=now)
+    return serialize_settings(db, now=now, owner=owner)
 
 
 def set_silence(
     db: Session, payload: dict, actor: str = "operator", now: Optional[datetime] = None,
+    *, owner: str = DEFAULT_OWNER,
 ) -> dict:
-    """Set or clear notification silence. Does not affect processing, jobs or alerts."""
+    """Set or clear silence for one owner. Applies to that owner's devices only."""
     if not isinstance(payload, dict):
         raise ValueError("Silence payload must be an object")
-    row = get_settings_row(db)
+    owner = normalize_owner(owner)
+    row = get_settings_row(db, owner)
     now_utc = _aware(now or _utcnow())
     clear = bool(payload.get("clear")) or str(payload.get("action") or "").lower() in ("off", "clear", "unsilence")
     if clear:
@@ -694,10 +957,36 @@ def set_silence(
     row.updated_at = now_utc
     row.updated_by = str(actor or "operator")[:120]
     db.commit()
-    return serialize_settings(db, now=now_utc)
+    return serialize_settings(db, now=now_utc, owner=owner)
 
 
-# --- Alert history and delivery -------------------------------------------------------------
+# --- Owner-scoped alert history and delivery -----------------------------------------------
+
+
+def _scoped_dedupe_key(owner: str, key: Optional[str]) -> Optional[str]:
+    raw = str(key or "").strip()
+    if not raw:
+        return None
+    prefix = hashlib.sha256(normalize_owner(owner).encode("utf-8")).hexdigest()[:10]
+    return f"{prefix}:{raw}"[:200]
+
+
+def target_owners(db: Session, owner: Optional[str] = None) -> list[str]:
+    """Owners that receive a system event. Explicit owner wins; otherwise known owners."""
+    if owner is not None:
+        return [normalize_owner(owner)]
+    owners = set()
+    try:
+        owners |= {normalize_owner(r[0]) for r in db.query(NotificationSettings.owner).all() if r[0]}
+        owners |= {
+            normalize_owner(r[0])
+            for r in db.query(PushSubscription.owner)
+            .filter(PushSubscription.disabled_at.is_(None)).all()
+            if r[0]
+        }
+    except Exception:
+        pass
+    return sorted(owners) if owners else [DEFAULT_OWNER]
 
 
 def record_event(
@@ -708,47 +997,57 @@ def record_event(
     project_id: Optional[str] = None,
     dedupe_key: Optional[str] = None,
     source: Optional[str] = None,
+    owner: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> Optional[OperatorAlert]:
-    """Always record a private dashboard alert. Push dispatch is decided separately.
+    """Record a private alert for each target owner. No message content is accepted.
 
-    This function intentionally accepts no message text, phone number or code, so those
-    values cannot leak into an alert or a lock-screen notification.
+    System events fan out one owner-scoped alert row per known owner (settings row or
+    active device owner). ``owner`` can be supplied only by server code, never by a client
+    request body. Returns the first alert for backward compatibility.
     """
     meta = EVENT_TYPES.get(str(event_type or ""))
     if meta is None:
         return None
-    key = str(dedupe_key).strip()[:200] if dedupe_key else None
-    if key:
-        existing = db.query(OperatorAlert).filter_by(dedupe_key=key).first()
-        if existing is not None:
-            return existing
     now_utc = _aware(now or _utcnow())
-    settings_row = get_settings_row(db)
-    suppressed, status, reason = evaluate_suppression(settings_row, event_type, now_utc)
-    alert = OperatorAlert(
-        alert_id="al_" + secrets.token_urlsafe(18),
-        event_type=event_type,
-        title=meta["title"],
-        body=meta["body"],
-        url=meta["url"],
-        conversation_id=conversation_id,
-        project_id=str(project_id or "")[:120],
-        dedupe_key=key,
-        push_status=status,
-        push_reason=reason,
-        created_at=now_utc,
-        metadata_json={"source": str(source or "system")[:80]},
-    )
-    try:
-        with db.begin_nested():
-            db.add(alert)
-            db.flush()
-    except IntegrityError:
+    first: Optional[OperatorAlert] = None
+    for target in target_owners(db, owner):
+        key = _scoped_dedupe_key(target, dedupe_key)
         if key:
-            return db.query(OperatorAlert).filter_by(dedupe_key=key).first()
-        raise
-    return alert
+            existing = db.query(OperatorAlert).filter_by(dedupe_key=key).first()
+            if existing is not None:
+                if first is None:
+                    first = existing
+                continue
+        settings_row = get_settings_row(db, target)
+        suppressed, status, reason = evaluate_suppression(settings_row, event_type, now_utc)
+        alert = OperatorAlert(
+            alert_id="al_" + secrets.token_urlsafe(18),
+            owner=target,
+            event_type=event_type,
+            title=meta["title"],
+            body=meta["body"],
+            url=meta["url"],
+            conversation_id=conversation_id,
+            project_id=str(project_id or "")[:120],
+            dedupe_key=key,
+            push_status=status,
+            push_reason=reason,
+            created_at=now_utc,
+            metadata_json={"source": str(source or "system")[:80]},
+        )
+        try:
+            with db.begin_nested():
+                db.add(alert)
+                db.flush()
+        except IntegrityError:
+            if key:
+                alert = db.query(OperatorAlert).filter_by(dedupe_key=key).first()
+            else:
+                raise
+        if first is None:
+            first = alert
+    return first
 
 
 def serialize_alert(row: OperatorAlert) -> dict:
@@ -765,34 +1064,51 @@ def serialize_alert(row: OperatorAlert) -> dict:
         "read": row.read_at is not None,
         "push_status": row.push_status,
         "push_reason": row.push_reason,
+        "push_attempted_at": _iso(row.push_attempted_at),
         "push_success_count": int(row.push_success_count or 0),
         "push_failure_count": int(row.push_failure_count or 0),
+        "push_service_accepted": row.push_status == "sent",
+        "delivery_confirmed": False,
         "delivery_guaranteed": False,
+        "delivery_note": DELIVERY_ACK_NOTE,
     }
 
 
 def list_alerts(
     db: Session, *, limit: int = 50, unread_only: bool = False, event_type: Optional[str] = None,
+    owner: str = DEFAULT_OWNER,
 ) -> dict:
-    query = db.query(OperatorAlert)
+    owner = normalize_owner(owner)
+    query = db.query(OperatorAlert).filter(OperatorAlert.owner == owner)
     if unread_only:
         query = query.filter(OperatorAlert.read_at.is_(None))
     if event_type:
         query = query.filter(OperatorAlert.event_type == event_type)
     total = query.count()
-    unread = db.query(OperatorAlert).filter(OperatorAlert.read_at.is_(None)).count()
+    unread = (
+        db.query(OperatorAlert)
+        .filter(OperatorAlert.owner == owner, OperatorAlert.read_at.is_(None))
+        .count()
+    )
     rows = query.order_by(OperatorAlert.id.desc()).limit(max(1, min(int(limit), 200))).all()
     return {
         "items": [serialize_alert(row) for row in rows],
         "total": total,
         "unread": unread,
+        "owner_scope": "verified_owner" if owner != DEFAULT_OWNER else "shared_api_key_owner",
         "delivery_guaranteed": False,
     }
 
 
-def mark_alerts_read(db: Session, alert_ids: Optional[list[str]] = None, *, all_alerts: bool = False, now: Optional[datetime] = None) -> int:
+def mark_alerts_read(
+    db: Session, alert_ids: Optional[list[str]] = None, *, all_alerts: bool = False,
+    now: Optional[datetime] = None, owner: str = DEFAULT_OWNER,
+) -> int:
+    owner = normalize_owner(owner)
     now_utc = _aware(now or _utcnow())
-    query = db.query(OperatorAlert).filter(OperatorAlert.read_at.is_(None))
+    query = db.query(OperatorAlert).filter(
+        OperatorAlert.owner == owner, OperatorAlert.read_at.is_(None)
+    )
     if not all_alerts:
         ids = [str(item) for item in (alert_ids or []) if str(item).strip()]
         if not ids:
@@ -812,6 +1128,37 @@ def _disable_subscription(db: Session, row: PushSubscription, reason: str, now: 
     row.updated_at = now
 
 
+def _send_one(
+    send: Callable[..., Any],
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    payload: dict,
+) -> bool:
+    send(endpoint, p256dh, auth, payload)
+    return True
+
+
+def _claim_alert(session: Session, alert_id: int, token: str, now_utc: datetime) -> bool:
+    claim_until = _naive_utc(now_utc + timedelta(seconds=max(5, int(_cfg("PUSH_CLAIM_SECONDS", 120) or 120))))
+    now_naive = _naive_utc(now_utc)
+    updated = (
+        session.query(OperatorAlert)
+        .filter(OperatorAlert.id == alert_id, OperatorAlert.push_status == "pending")
+        .update(
+            {
+                OperatorAlert.push_status: "dispatching",
+                OperatorAlert.push_claim_token: token,
+                OperatorAlert.push_claim_until: claim_until,
+                OperatorAlert.push_attempted_at: now_naive,
+            },
+            synchronize_session=False,
+        )
+    )
+    session.commit()
+    return bool(updated)
+
+
 def dispatch_pending_alerts(
     db: Optional[Session] = None,
     *,
@@ -819,51 +1166,103 @@ def dispatch_pending_alerts(
     sender: Optional[Callable[[str, str, str, dict], Any]] = None,
     limit: int = 25,
 ) -> dict:
-    """Deliver pending alerts as private Web Push. Safe to call repeatedly.
+    """Deliver pending owner-scoped alerts. Safe to call repeatedly and from workers.
 
-    Suppression is checked at send time as well as alert creation, so an alert created
-    while enabled can still be suppressed by silence or quiet hours. Alerts created while
-    suppressed stay in dashboard history and are never sent later.
+    Each alert is claimed atomically in the database before any push send, so two
+    workers cannot both send the same alert. A claim left by a crashed worker is marked
+    failed (unknown) rather than re-sent, because Web Push has no idempotency key.
     """
     owns_session = db is None
     session = db or SessionLocal()
     now_utc = _aware(now or _utcnow())
+    now_naive = _naive_utc(now_utc)
     send = sender or send_web_push
-    summary = {"processed": 0, "sent": 0, "suppressed": 0, "no_device": 0, "not_configured": 0, "failed": 0}
+    summary = {
+        "processed": 0, "sent": 0, "suppressed": 0, "no_device": 0,
+        "not_configured": 0, "failed": 0, "key_unavailable": 0,
+        "interrupted_claims": 0, "subscription_key_errors": 0,
+    }
+    concurrency = max(1, min(8, int(_cfg("PUSH_MAX_CONCURRENCY", 4) or 4)))
     try:
-        rows = (
+        # Expired dispatch claims are uncertain; never auto-resend (prevents duplicates).
+        expired = (
             session.query(OperatorAlert)
-            .filter(OperatorAlert.push_status == "pending")
-            .order_by(OperatorAlert.id.asc())
-            .limit(max(1, int(limit)))
+            .filter(
+                OperatorAlert.push_status == "dispatching",
+                OperatorAlert.push_claim_until.isnot(None),
+                OperatorAlert.push_claim_until < now_naive,
+            )
             .all()
         )
-        if not rows:
-            return summary
-        settings_row = get_settings_row(session)
-        subscriptions = (
-            session.query(PushSubscription)
-            .filter(PushSubscription.disabled_at.is_(None))
-            .order_by(PushSubscription.id.asc())
-            .all()
-        )
-        for alert in rows:
+        for alert in expired:
+            alert.push_status = "failed"
+            alert.push_reason = "dispatch_interrupted_unknown"
+            alert.push_claim_token = None
+            alert.push_claim_until = None
+            summary["interrupted_claims"] += 1
+        if expired:
+            session.commit()
+
+        processed = 0
+        while processed < max(1, int(limit)):
+            candidate = (
+                session.query(OperatorAlert.id)
+                .filter(OperatorAlert.push_status == "pending")
+                .order_by(OperatorAlert.id.asc())
+                .first()
+            )
+            if candidate is None:
+                break
+            alert_id = candidate[0]
+            token = secrets.token_urlsafe(12)
+            if not _claim_alert(session, alert_id, token, now_utc):
+                continue
+            alert = session.query(OperatorAlert).filter_by(id=alert_id).first()
+            if alert is None:
+                continue
+            processed += 1
             summary["processed"] += 1
+            owner = normalize_owner(alert.owner)
+            settings_row = get_settings_row(session, owner)
             suppressed, status, reason = evaluate_suppression(settings_row, alert.event_type, now_utc)
             if suppressed:
                 alert.push_status = "suppressed"
                 alert.push_reason = reason
+                alert.push_claim_token = None
+                alert.push_claim_until = None
                 summary["suppressed"] += 1
+                session.commit()
                 continue
+            subscriptions = (
+                session.query(PushSubscription)
+                .filter(PushSubscription.owner == owner, PushSubscription.disabled_at.is_(None))
+                .order_by(PushSubscription.id.asc())
+                .all()
+            )
             if not subscriptions:
                 alert.push_status = "no_device"
                 alert.push_reason = "no_registered_device"
+                alert.push_claim_token = None
+                alert.push_claim_until = None
                 summary["no_device"] += 1
+                session.commit()
                 continue
             if not push_configured():
                 alert.push_status = "not_configured"
                 alert.push_reason = "push_server_not_configured"
+                alert.push_claim_token = None
+                alert.push_claim_until = None
                 summary["not_configured"] += 1
+                session.commit()
+                continue
+            if not push_secret_status()["configured"]:
+                alert.push_status = "failed"
+                alert.push_reason = "encryption_key_unavailable"
+                alert.push_claim_token = None
+                alert.push_claim_until = None
+                summary["key_unavailable"] += 1
+                summary["failed"] += 1
+                session.commit()
                 continue
             payload = {
                 "title": alert.title,
@@ -874,33 +1273,58 @@ def dispatch_pending_alerts(
             }
             successes = 0
             failures = 0
+            key_errors = 0
             had_permanent_failure = False
+            # Decrypt and send devices in bounded worker threads. Each send has a bounded
+            # timeout. One bad device never blocks or disables other devices.
+            send_jobs = []
             for sub in list(subscriptions):
-                endpoint = ai_config.decrypt_key(sub.endpoint_encrypted)
-                p256dh = ai_config.decrypt_key(sub.p256dh_encrypted)
-                auth = ai_config.decrypt_key(sub.auth_encrypted)
-                if not endpoint or not p256dh or not auth:
+                if not sub.endpoint_encrypted or not sub.p256dh_encrypted or not sub.auth_encrypted:
                     _disable_subscription(session, sub, "missing_credentials", now_utc)
                     failures += 1
                     continue
                 try:
-                    send(endpoint, p256dh, auth, payload)
-                    sub.last_success_at = now_utc
-                    sub.last_seen_at = now_utc
-                    sub.failure_count = 0
-                    sub.updated_at = now_utc
-                    successes += 1
-                except Exception as exc:
-                    status_code = getattr(exc, "status_code", None)
-                    sub.last_failure_at = now_utc
-                    sub.failure_count = int(sub.failure_count or 0) + 1
-                    sub.updated_at = now_utc
+                    endpoint = decrypt_subscription_secret(sub.endpoint_encrypted)
+                    p256dh = decrypt_subscription_secret(sub.p256dh_encrypted)
+                    auth = decrypt_subscription_secret(sub.auth_encrypted)
+                except PushKeyError:
+                    # Never silently replace or discard a subscription on a key problem.
                     failures += 1
-                    if status_code in (404, 410) or (status_code is None and "HTTP 404" in str(exc)) or (status_code is None and "HTTP 410" in str(exc)):
-                        _disable_subscription(session, sub, "expired_or_unsubscribed", now_utc)
-                        had_permanent_failure = True
-                    logger.info("[PUSH] alert=%s delivery failed (%s)", alert.id, type(exc).__name__)
-            alert.push_attempted_at = now_utc
+                    key_errors += 1
+                    summary["subscription_key_errors"] += 1
+                    continue
+                if not endpoint or not p256dh or not auth:
+                    _disable_subscription(session, sub, "missing_credentials", now_utc)
+                    failures += 1
+                    continue
+                send_jobs.append((sub, endpoint, p256dh, auth))
+            if send_jobs:
+                with ThreadPoolExecutor(max_workers=min(concurrency, len(send_jobs))) as pool:
+                    futures = [
+                        (sub, pool.submit(_send_one, send, endpoint, p256dh, auth, payload))
+                        for sub, endpoint, p256dh, auth in send_jobs
+                    ]
+                    for sub, future in futures:
+                        try:
+                            future.result()
+                            sub.last_success_at = now_utc
+                            sub.last_seen_at = now_utc
+                            sub.failure_count = 0
+                            sub.updated_at = now_utc
+                            successes += 1
+                        except Exception as exc:
+                            status_code = getattr(exc, "status_code", None)
+                            sub.last_failure_at = now_utc
+                            sub.failure_count = int(sub.failure_count or 0) + 1
+                            sub.updated_at = now_utc
+                            failures += 1
+                            if status_code in (404, 410):
+                                _disable_subscription(session, sub, "expired_or_unsubscribed", now_utc)
+                                had_permanent_failure = True
+                            logger.info("[PUSH] alert=%s delivery failed (%s)", alert.id, type(exc).__name__)
+            alert.push_attempted_at = now_naive
+            alert.push_claim_token = None
+            alert.push_claim_until = None
             alert.push_success_count = successes
             alert.push_failure_count = failures
             if successes > 0:
@@ -909,17 +1333,26 @@ def dispatch_pending_alerts(
                 summary["sent"] += 1
             else:
                 alert.push_status = "failed"
-                if failures and any(sub.disabled_at is not None for sub in subscriptions):
+                if key_errors and failures == key_errors:
+                    alert.push_reason = "subscription_key_error"
+                elif failures and any(sub.disabled_at is not None for sub in subscriptions):
                     alert.push_reason = "expired_or_unsubscribed" if had_permanent_failure else "subscription_missing_credentials"
                 else:
                     alert.push_reason = "push_service_unavailable"
                 summary["failed"] += 1
             session.commit()
-        session.commit()
         return summary
     finally:
         if owns_session:
             session.close()
+
+
+async def dispatch_pending_alerts_async(**kwargs) -> dict:
+    """Run blocking push delivery in a worker thread, off the application event loop."""
+    import asyncio
+    from functools import partial
+
+    return await asyncio.to_thread(partial(dispatch_pending_alerts, **kwargs))
 
 
 async def notification_worker_loop() -> None:
@@ -933,7 +1366,10 @@ async def notification_worker_loop() -> None:
     poll = max(2.0, float(_cfg("PUSH_POLL_SECONDS", 10) or 10))
     while True:
         try:
-            dispatch_pending_alerts(limit=max(1, int(_cfg("PUSH_BATCH_SIZE", 25) or 25)))
+            if not db_lease.is_worker_leader():
+                await asyncio.sleep(poll)
+                continue
+            await dispatch_pending_alerts_async(limit=max(1, int(_cfg("PUSH_BATCH_SIZE", 25) or 25)))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -947,9 +1383,12 @@ def _print_vapid_keys() -> None:
     print("PUSH_VAPID_PRIVATE_KEY='" + private_pem.strip() + "'")
 
 
-def create_test_alert(db: Session, actor: str = "operator") -> OperatorAlert:
-    """Create a private test alert and dispatch it immediately when allowed."""
-    alert = record_event(db, "test_notification", source=f"operator:{str(actor or 'operator')[:60]}")
+def create_test_alert(db: Session, actor: str = "operator", *, owner: str = DEFAULT_OWNER) -> Optional[OperatorAlert]:
+    """Create a private test alert for the requesting owner and dispatch it immediately."""
+    alert = record_event(
+        db, "test_notification", source=f"operator:{str(actor or 'operator')[:60]}",
+        owner=normalize_owner(owner),
+    )
     db.commit()
     if alert is not None:
         dispatch_pending_alerts(db)

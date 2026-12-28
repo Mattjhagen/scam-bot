@@ -260,6 +260,13 @@ def _cancel_unsent_ai_replies(db: Session, conversation: Conversation, actor: st
             continue  # never touch another project's rows
         if not is_automated_outbox_row(row):
             continue
+        if row.state == outbox.QUEUED and row.lease_until is not None and _aware(row.lease_until) > now:
+            # A live dispatch lease exists (another worker may be sending now). Do not
+            # cancel underneath it; report that the message may still arrive.
+            already_submitted.append({
+                "id": row.id, "state": "in_flight_lease", "may_still_be_delivered": True,
+            })
+            continue
         if row.state in (outbox.QUEUED, outbox.PENDING_APPROVAL):
             row.cancelled_at = now
             row.cancelled_by = actor
@@ -305,6 +312,10 @@ async def switch_reply_mode(
     actor = _clean_actor(actor)
     _ensure_project(conversation, project_id)
     conversation_id = conversation.id
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
     async with outbox.conversation_dispatch_lock(conversation_id):
         try:
             db.expire_all()
@@ -435,6 +446,10 @@ async def send_manual_message(
     actor = _clean_actor(actor)
     _ensure_project(conversation, project_id)
     conversation_id = conversation.id
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
     async with outbox.conversation_dispatch_lock(conversation_id):
         try:
             db.expire_all()

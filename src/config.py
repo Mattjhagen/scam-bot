@@ -126,6 +126,14 @@ class _Settings:
         self.PUSH_WORKER_ENABLED = os.getenv("PUSH_WORKER_ENABLED", "true").lower() == "true"
         self.PUSH_POLL_SECONDS = float(os.getenv("PUSH_POLL_SECONDS", "10"))
         self.PUSH_BATCH_SIZE = int(os.getenv("PUSH_BATCH_SIZE", "25"))
+        # Bounded push delivery: per-device timeout, connect timeout, worker threads and
+        # the database claim lease for an alert being dispatched.
+        self.PUSH_SEND_TIMEOUT_SECONDS = float(os.getenv("PUSH_SEND_TIMEOUT_SECONDS", "10"))
+        self.PUSH_CONNECT_TIMEOUT_SECONDS = float(os.getenv("PUSH_CONNECT_TIMEOUT_SECONDS", "5"))
+        self.PUSH_MAX_CONCURRENCY = int(os.getenv("PUSH_MAX_CONCURRENCY", "4"))
+        self.PUSH_CLAIM_SECONDS = int(os.getenv("PUSH_CLAIM_SECONDS", "120"))
+        # Production requires a dedicated SETTINGS_SECRET_KEY of at least this length.
+        self.PUSH_SECRET_MIN_LENGTH = int(os.getenv("PUSH_SECRET_MIN_LENGTH", "32"))
         # Public base URL for tracked links (falls back to https://PUBLIC_HOST).
         # Set this to a separate neutral domain so links do not expose the PackieAI host.
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
@@ -342,6 +350,20 @@ def validate_startup():
     )
     if push_keys_partial:
         logger.warning("PUSH_VAPID_PUBLIC_KEY/PUSH_VAPID_PRIVATE_KEY/PUSH_VAPID_SUBJECT are incomplete — device push registration is disabled")
+    if settings.ENV == "production" and settings.PUSH_NOTIFICATIONS_ENABLED:
+        try:
+            from .notifications import push as push_config_check
+
+            for code in push_config_check.validate_startup_configuration(require_database=False):
+                errors.append(f"Push notification configuration error: {code}")
+            secret_info = push_config_check.push_secret_status()
+            if not secret_info["configured"] or secret_info.get("insecure_fallback"):
+                errors.append(
+                    "Production push encryption requires a dedicated SETTINGS_SECRET_KEY "
+                    f"of at least {settings.PUSH_SECRET_MIN_LENGTH} characters"
+                )
+        except Exception as exc:
+            errors.append(f"Push notification configuration check failed: {type(exc).__name__}")
     if settings.VOICE_CONSOLE_LIVE_ANSWER_ENABLED or settings.VOICE_FORWARDING_ENABLED:
         missing_voice = [
             name for name, value in (
