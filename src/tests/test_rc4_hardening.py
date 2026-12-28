@@ -759,12 +759,13 @@ def test_synthetic_rc3_database_upgrade_preserves_rows_and_adds_only_missing_tab
         )).fetchone()
     assert row is not None and row[0] == "preserve me"
     assert "alembic_version" not in after_tables
-    for name in schema.RC4_ADDED_TABLES + schema.HARDENING_ADDED_TABLES:
+    for name in schema.RC4_ADDED_TABLES + schema.HARDENING_ADDED_TABLES + schema.VERIFICATION_ADDED_TABLES:
         assert name in after_tables
-    assert len(after_tables) == 43 + len(schema.RC4_ADDED_TABLES) + len(schema.HARDENING_ADDED_TABLES)
+    assert len(after_tables) == 43 + len(schema.RC4_ADDED_TABLES) + len(schema.HARDENING_ADDED_TABLES) + len(schema.VERIFICATION_ADDED_TABLES)
     current = schema.schema_report(engine)
     assert current["missing_rc3_tables"] == []
     assert current["missing_rc4_tables"] == []
+    assert current["missing_verification_tables"] == []
 
 
 def test_create_all_cannot_repair_existing_table_columns_but_legacy_push_rows_are_upgraded(tmp_path):

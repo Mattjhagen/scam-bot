@@ -589,7 +589,9 @@ def test_webhook_incoming_and_verification_alerts_never_expose_content(client):
     try:
         alerts = db.query(OperatorAlert).order_by(OperatorAlert.id.asc()).all()
         types = [a.event_type for a in alerts]
-        assert "incoming_message" in types
+        # Verification-like messages use the dedicated verification alert only; they do
+        # not also create a generic incoming-message alert or trigger an AI reply.
+        assert "incoming_message" not in types
         assert "verification_message" in types
         for alert in alerts:
             blob = json.dumps(push.serialize_alert(alert))
@@ -602,7 +604,7 @@ def test_webhook_incoming_and_verification_alerts_never_expose_content(client):
     finally:
         db.close()
     listed = client.get("/api/notifications/alerts", headers=HEADERS).json()
-    assert listed["total"] >= 2
+    assert listed["total"] >= 1
     assert "482913" not in json.dumps(listed)
 
 
