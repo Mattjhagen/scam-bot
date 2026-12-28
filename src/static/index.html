@@ -2334,6 +2334,7 @@ function renderNotificationSettings(payload) {
             const push = 'Push: ' + (a.push_status || 'pending') + (a.push_reason ? ' (' + a.push_reason + ')' : '');
             return '<div class="notif-alert' + (a.read ? '' : ' unread') + '"><div class="na-main"><div class="na-title">' + esc(a.title) + '</div><div class="na-body">' + esc(a.body) + '</div>' +
                 '<div class="na-meta">' + esc(fmtTimeAgo(a.created_at)) + ' · ' + esc(push) + '</div></div>' +
+                (a.conversation_id ? '<button class="btn btn-sm btn-ghost" type="button" onclick="openAlertById(\'' + esc(a.alert_id) + '\')">Open</button>' : '') +
                 (a.read ? '' : '<button class="btn btn-sm btn-ghost" type="button" onclick="markNotificationRead(\'' + esc(a.alert_id) + '\')">Mark read</button>') + '</div>';
         }).join('') : '<p class="muted">No alerts recorded yet. Alerts appear here even while push is silenced.</p>';
     }
@@ -4612,7 +4613,7 @@ const TAB_META = {
 const PACKIE = {
     tab: 'overview',
     index: { numbers: [], cases: [], loadedAt: 0 },
-    inbox: { selectedId: null, detail: null, showAll: false, reveal: false, notices: {}, lastSend: {}, pendingKeys: {}, sending: {} },
+    inbox: { selectedId: null, detail: null, showAll: false, reveal: false, notices: {}, lastSend: {}, pendingKeys: {}, sending: {}, revealedCodes: {} },
     live: { paused: false, autoscroll: true, events: [], seen: null, timer: null, expanded: {}, seq: 0, status: 'connecting' },
     overview: { range: 'all', from: '', to: '', data: null, convs: [], cases: [], loading: false },
     notifications: [],
@@ -5083,6 +5084,14 @@ function runNotification(i) {
     const n = PACKIE.notifications[i];
     closeMenus();
     if (n && typeof n.run === 'function') n.run();
+}
+
+function openAlertById(alertId) {
+    const items = (notifState.status && notifState.status.alerts && notifState.status.alerts.items) || [];
+    const a = items.find(function (x) { return x.alert_id === alertId; });
+    if (!a) return;
+    if (!a.read) markNotificationRead(a.alert_id);
+    openAlertTarget(a);
 }
 
 function openAlertTarget(alert) {
@@ -5899,6 +5908,7 @@ async function selectConversation(id) {
     PACKIE.inbox.selectedId = id;
     PACKIE.inbox.showAll = false;
     PACKIE.inbox.detail = null;
+    PACKIE.inbox.revealedCodes = {};
     highlightSelectedConversation();
     const thread = document.getElementById('inbox-thread');
     const ctx = document.getElementById('inbox-context');
@@ -5928,7 +5938,15 @@ async function selectConversation(id) {
             });
             if (match) contact = await api('/api/contacts/' + match.id);
         } catch (e) { /* contact profile is optional */ }
-        PACKIE.inbox.detail = { conv: conv, personas: personas, showcase: showcase, evidence: evidence, contact: contact, memory: memory };
+        let verifications = [];
+        const verificationProject = (conv.inbox_control && conv.inbox_control.project_id) || (conv.metadata && conv.metadata.project_id) || '';
+        if (verificationProject) {
+            try {
+                const verificationData = await api('/api/verification-messages?project_id=' + encodeURIComponent(verificationProject) + '&conversation_id=' + id);
+                verifications = verificationData.items || [];
+            } catch (e) { verifications = []; }
+        }
+        PACKIE.inbox.detail = { conv: conv, personas: personas, showcase: showcase, evidence: evidence, contact: contact, memory: memory, verifications: verifications };
         renderThread();
         renderContext();
     } catch (err) {
@@ -6095,6 +6113,30 @@ function renderContext() {
     const draftHtml = draft
         ? '<div class="ctx-kv"><span class="k">Latest AI draft</span><span class="v"><span class="msg-status ' + draftInfo.cls + '">' + esc(draftInfo.label) + '</span></span></div>'
         : '<div class="muted">No AI draft recorded for this conversation.</div>';
+    const verificationRows = (d.verifications || []).length ? (d.verifications || []).map(function (v) {
+        const clsLabel = v.classification === 'ambiguous' ? 'Needs operator review' : (v.classification === 'confirmed' ? 'Confirmed verification message' : 'Suspected verification message');
+        const clsBadge = v.classification === 'ambiguous' ? 'badge-high' : 'badge-scam';
+        const codeLabel = { available: 'Code available', expired: 'Code expired and erased', no_code: 'No code in message', encryption_unavailable: 'Code not stored safely' }[v.code_status] || v.code_status;
+        const revealed = PACKIE.inbox.revealedCodes[v.verification_uid];
+        let actions = '';
+        if (v.code_available) {
+            actions += '<button class="btn btn-sm btn-ghost" type="button" onclick="revealVerificationCode(\'' + esc(v.verification_uid) + '\')">Reveal code</button> ' +
+                '<button class="btn btn-sm btn-ghost" type="button" onclick="copyVerificationCode(\'' + esc(v.verification_uid) + '\')">Copy code</button> ';
+        }
+        if (v.review_required && v.review_status === 'pending') {
+            actions += '<button class="btn btn-sm btn-ghost" type="button" onclick="markVerificationReviewed(\'' + esc(v.verification_uid) + '\')">Mark reviewed</button>';
+        }
+        const codeBox = revealed
+            ? '<div style="margin-top:5px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface-3)"><code style="font-size:15px;letter-spacing:0.08em">' + esc(revealed) + '</code></div>' +
+              '<div class="muted" style="margin-top:3px">Manual operator use only. This code is never used or submitted automatically.</div>'
+            : '';
+        return '<div style="margin-bottom:8px;padding-bottom:7px;border-bottom:1px solid var(--border)">' +
+            '<div class="row" style="gap:6px;flex-wrap:wrap"><span class="badge ' + clsBadge + '">' + esc(clsLabel) + '</span>' +
+            '<span class="msg-status ' + (v.code_available ? 'st-warn' : 'st-muted') + '">' + esc(codeLabel) + '</span></div>' +
+            '<div class="muted" style="margin-top:3px">Received ' + esc(fmtDateShort(v.created_at)) + ' · ' + esc(codeLabel) + ' · expires ' + esc(fmtDate(v.expires_at)) + '</div>' +
+            codeBox +
+            '<div class="ctx-actions" style="margin-top:4px">' + actions + '</div></div>';
+    }).join('') : '<div class="muted">No verification-like messages in this conversation. Verification messages never get an AI reply.</div>';
     const factRows = memFacts.length ? memFacts.map(function (f) {
         const st = inboxDeliveryInfo(f.status === 'claim' ? 'unknown' : (f.status === 'superseded' ? 'cancelled' : f.status));
         const stLabel = f.status === 'claim' ? 'Claim - not truth' : (f.status === 'inferred' ? 'Inferred - guess' : (f.status === 'operator_confirmed' ? 'Operator confirmed' : (f.status === 'superseded' ? 'Superseded old fact' : (f.status === 'stated' ? 'Stated - not verified' : f.status))));
@@ -6137,6 +6179,11 @@ function renderContext() {
             '<div class="ctx-kv"><span class="k">Extracted entities</span><span class="v">' + ((c.intel || []).length) + '</span></div>' +
             '<div class="ctx-kv"><span class="k">Messages</span><span class="v">' + (c.message_count || 0) + '</span></div>' +
             '<div class="ctx-actions" style="margin-top:8px"><button class="btn btn-sm btn-ghost" type="button" onclick="showTab(\'vault\')">Open evidence vault</button></div>' +
+        '</div>' +
+        '<div class="ctx-section">' +
+            '<h4>Verification messages</h4>' +
+            '<div class="muted" style="margin-bottom:6px">Codes never go to AI, memory, public feeds, analytics or alerts. PackieAI never uses or submits a code automatically. Reveal and copy are audited and expire after a short retention window.</div>' +
+            verificationRows +
         '</div>' +
         '<div class="ctx-section">' +
             '<h4>Continuity controls</h4>' +
@@ -6351,6 +6398,54 @@ async function scheduleFollowup(id) {
         showToast('Follow-up scheduled. It will be rechecked before send.');
         await reloadSelectedConversation(id);
     } catch (err) { showToast('Could not schedule follow-up: ' + err.message, 'error'); }
+}
+
+async function revealVerificationCode(uid) {
+    return verificationOperatorAction(uid, 'reveal');
+}
+
+async function copyVerificationCode(uid) {
+    return verificationOperatorAction(uid, 'copy');
+}
+
+async function verificationOperatorAction(uid, action) {
+    const d = PACKIE.inbox.detail;
+    if (!d) return;
+    const pid = (d.conv.inbox_control && d.conv.inbox_control.project_id) || (d.conv.metadata && d.conv.metadata.project_id) || '';
+    if (!pid) { showToast('Project ID is missing; verification code cannot be revealed.', 'error'); return; }
+    try {
+        const data = await api('/api/verification-messages/' + encodeURIComponent(uid) + '/reveal', {
+            method: 'POST', body: JSON.stringify({ project_id: pid, action: action })
+        });
+        PACKIE.inbox.revealedCodes[uid] = data.code;
+        if (action === 'copy' && navigator.clipboard && navigator.clipboard.writeText) {
+            try { await navigator.clipboard.writeText(data.code); showToast('Verification code copied. Manual operator use only.'); }
+            catch (e) { showToast('Code revealed. Clipboard unavailable; copy it from the card.', 'info'); }
+        } else if (action === 'copy') {
+            showToast('Code revealed. Clipboard unavailable; copy it from the card.', 'info');
+        } else {
+            showToast('Verification code revealed. Access was audited.');
+        }
+        renderContext();
+    } catch (err) {
+        showToast('Could not reveal verification code: ' + err.message, 'error');
+    }
+}
+
+async function markVerificationReviewed(uid) {
+    const d = PACKIE.inbox.detail;
+    if (!d) return;
+    const pid = (d.conv.inbox_control && d.conv.inbox_control.project_id) || (d.conv.metadata && d.conv.metadata.project_id) || '';
+    try {
+        const updated = await api('/api/verification-messages/' + encodeURIComponent(uid) + '/review', {
+            method: 'POST', body: JSON.stringify({ project_id: pid })
+        });
+        d.verifications = (d.verifications || []).map(function (v) { return v.verification_uid === uid ? updated : v; });
+        showToast('Verification message marked reviewed.');
+        renderContext();
+    } catch (err) {
+        showToast('Could not mark verification reviewed: ' + err.message, 'error');
+    }
 }
 
 async function correctMemoryFact(id, factId, mode) {

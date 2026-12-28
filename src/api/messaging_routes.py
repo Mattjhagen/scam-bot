@@ -17,6 +17,7 @@ from ..config import settings
 from ..core.database import SessionLocal
 from ..core.models import Conversation, TrackedHit, TrackedLink, WebhookEvent
 from ..messaging.agent import process_webhook_event_async
+from ..messaging import verification
 from ..messaging.photon import verify_photon_webhook
 from ..core.security import get_client_ip, log_event
 
@@ -259,6 +260,15 @@ async def photon_webhook(request: Request, background_tasks: BackgroundTasks):
     event_type = str(event.get("type") or "")[:100]
     if not event_id:
         return JSONResponse({"ok": False, "error": "missing event id"}, status_code=400)
+
+    # Classify and redact before any database write. The raw code must never be
+    # stored in WebhookEvent; an encrypted envelope may be attached for the worker.
+    if event_type == "message.received":
+        try:
+            event = verification.prepare_event_for_storage(event)
+        except Exception as exc:
+            logger.error("[WEBHOOK] Verification preprocessing failed: %s", type(exc).__name__)
+            return JSONResponse({"ok": False, "error": "verification preprocessing failed"}, status_code=503)
 
     # The destination selects an API version. Reject/ignore events from a different contract
     # instead of guessing field meanings; store them so provider retries stop.

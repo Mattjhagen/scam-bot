@@ -1004,6 +1004,7 @@ def record_event(
     dedupe_key: Optional[str] = None,
     source: Optional[str] = None,
     owner: Optional[str] = None,
+    metadata: Optional[dict] = None,
     now: Optional[datetime] = None,
 ) -> Optional[OperatorAlert]:
     """Record a private alert for each target owner. No message content is accepted.
@@ -1040,7 +1041,10 @@ def record_event(
             push_status=status,
             push_reason=reason,
             created_at=now_utc,
-            metadata_json={"source": str(source or "system")[:80]},
+            metadata_json={
+                "source": str(source or "system")[:80],
+                **{str(k)[:60]: v for k, v in (metadata or {}).items() if isinstance(k, str)},
+            },
         )
         try:
             with db.begin_nested():
@@ -1065,6 +1069,7 @@ def serialize_alert(row: OperatorAlert) -> dict:
         "url": row.url,
         "conversation_id": row.conversation_id,
         "project_id": row.project_id,
+        "metadata": dict(row.metadata_json or {}),
         "created_at": _iso(row.created_at),
         "read_at": _iso(row.read_at),
         "read": row.read_at is not None,
@@ -1376,6 +1381,17 @@ async def notification_worker_loop() -> None:
                 await asyncio.sleep(poll)
                 continue
             await dispatch_pending_alerts_async(limit=max(1, int(_cfg("PUSH_BATCH_SIZE", 25) or 25)))
+            # Retention cleanup runs on the single worker leader: erase expired code ciphertext.
+            try:
+                from ..core.database import SessionLocal
+                from ..messaging import verification
+                cleanup_db = SessionLocal()
+                try:
+                    verification.purge_expired_codes(cleanup_db)
+                finally:
+                    cleanup_db.close()
+            except Exception as exc:
+                logger.warning("[VERIFICATION] Retention cleanup failed: %s", type(exc).__name__)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

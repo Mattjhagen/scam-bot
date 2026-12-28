@@ -582,6 +582,9 @@ def ingest_inbound(
     db: Session, contact: Contact, conversation: Conversation, message: ConversationMessage, text: str,
 ) -> None:
     """Store what the contact said, update memory and classification. Contact-scoped."""
+    # Verification messages are never written to contact memory, including redacted text.
+    if (message.meta or {}).get("suppress_memory") or (message.meta or {}).get("verification_uid"):
+        return
     now = _aware(message.created_at) or _utcnow()
     contact.last_seen_at = now
     if contact.first_seen_at is None:
@@ -794,6 +797,8 @@ def backfill_missing_contacts(db: Session, max_conversations: int = 100) -> int:
         # Build memory from this conversation's messages once (facts dedupe, original messages untouched)
         for msg in db.query(ConversationMessage).filter_by(conversation_id=conv.id).order_by(ConversationMessage.id.asc()).all():
             if not msg.text:
+                continue
+            if (msg.meta or {}).get("suppress_memory") or (msg.meta or {}).get("verification_uid"):
                 continue
             if msg.direction == "inbound":
                 ingest_inbound(db, contact, conv, msg, msg.text)

@@ -360,6 +360,8 @@ def record_message(
     commit: bool = False,
 ) -> list[ConversationMemoryFact]:
     """Extract and store conversation-scoped facts from one stored message."""
+    if (message.meta or {}).get("suppress_memory") or (message.meta or {}).get("verification_uid"):
+        return []
     attrib = _attribution_for_message(message, attribution)
     source_type = "inbound_message" if message.direction == "inbound" else (
         "operator_message" if attrib == OPERATOR_STATED else "outbound_message"

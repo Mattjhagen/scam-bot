@@ -14,6 +14,21 @@ PHONE_RE = re.compile(
     r"(?<![\w])(\+?\d{1,3}[\s().-]?)?(\(?\d{3}\)?[\s.-]?)(\d{3}[\s.-]?\d{4})(?![\w])"
 )
 
+_VERIFICATION_LOG_CONTEXT_RE = re.compile(
+    r"(?i)\b(?:verification|security|login|log-in|sign-in|authentication|confirmation|one[- ]time)\s+"
+    r"(?:code|pin|passcode|otp)\b|\b(?:otp|passcode)\b"
+)
+_VERIFICATION_LOG_CODE_RE = re.compile(r"(?<![\w+])(?:[A-Za-z]-)?(?:\d{3}[ -]\d{3}|\d{4,8})(?![\w])")
+
+
+def mask_verification_codes(text: Optional[str]) -> str:
+    """Mask code-like tokens in log text when verification wording is present."""
+    if not text:
+        return text or ""
+    if not _VERIFICATION_LOG_CONTEXT_RE.search(text):
+        return text
+    return _VERIFICATION_LOG_CODE_RE.sub("[verification code masked]", text)
+
 
 def mask_phone(value: Optional[str]) -> str:
     """Mask a single phone number or handle. Keeps only the last 4 digits."""
@@ -50,7 +65,7 @@ class PhoneRedactionFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
-            masked = mask_phone_numbers(message)
+            masked = mask_verification_codes(mask_phone_numbers(message))
             if masked != message:
                 record.msg = masked
                 record.args = ()

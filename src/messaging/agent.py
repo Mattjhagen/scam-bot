@@ -34,7 +34,7 @@ from ..core.log_redaction import mask_phone
 from ..nlp.generate_reply import generate_reply_with_prompt
 from ..memory import contact_memory, conversation_memory, policy, response_validator, retrieval
 from ..core.security import log_event, mark_untrusted, scan_prompt_injection
-from . import conversation_style, inbox_control, intel, outbox, scheduler
+from . import conversation_style, inbox_control, intel, outbox, scheduler, verification
 from .fake_identity import format_identity_prompt, get_or_create_identity
 from .personas import build_system_prompt, get_persona_for_conversation, pick_persona_key, seed_personas
 from .photon import PhotonClient, PhotonError, channel_supports_attachments
@@ -1167,7 +1167,14 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
         if processed:
             return processed.conversation_id
 
-    parsed = parse_inbound_content(obj.get("content") or {})
+    # Classification runs before any conversation memory, persona, AI or reply work.
+    # A server marker means the webhook ingress already redacted the content and kept
+    # any code encrypted; a raw event passed directly is classified here.
+    verification_info = verification.inspect_event(event)
+    content_for_parse = (
+        verification_info["content"] if verification_info is not None else (obj.get("content") or {})
+    )
+    parsed = parse_inbound_content(content_for_parse)
     if parsed is None:
         return None
     inbound_text, content_type, meta = parsed
@@ -1302,6 +1309,37 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             )
             return existing.conversation_id if existing else conversation.id
 
+    # Verification path: store the redacted message, encrypted code record, owner
+    # access rows and generic operator alert. No response claim, AI job, persona,
+    # memory write, intel extraction, analytics or reply is created. Never use/submit.
+    if verification_info is not None:
+        record = verification.record_verification(
+            db, conversation, inbound_message,
+            project_id=project_id, channel=platform, info=verification_info,
+            source_message_id=message_id or None, now=now,
+        )
+        inbound_message.meta = {
+            **(inbound_message.meta or {}),
+            "verification_uid": record.verification_uid,
+            "verification_classification": record.classification,
+            "suppress_memory": True,
+        }
+        try:
+            scheduler.cancel_pending_actions(db, conversation, reason="verification_message", actor="inbound")
+        except Exception as exc:
+            logger.warning("[SCHEDULER] Could not cancel follow-ups after verification message: %s", type(exc).__name__)
+        try:
+            from ..evidence.vault import record_message_evidence
+            record_message_evidence(db, conversation, inbound_message)
+        except Exception as exc:
+            logger.warning("[EVIDENCE] Could not preserve redacted verification message: %s", type(exc).__name__)
+        db.commit()
+        logger.info(
+            "[VERIFICATION] conversation=%s classification=%s code_status=%s; no AI reply",
+            conversation.id, record.classification, record.code_status,
+        )
+        return conversation.id
+
     # Durable outbound-response claim: one reply per inbound message, even across retries/workers.
     response_key = f"response:{inbound_message.id}"
     try:
@@ -1323,16 +1361,6 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
             db, "incoming_message", conversation_id=conversation.id, project_id=project_id,
             dedupe_key=f"inbound:{inbound_message.id}", source=platform,
         )
-        import re as _re
-        if _re.search(
-            r"\b(?:verification|one[- ]time|security|login|confirmation|authentication)\s+code\b"
-            r"|\b(?:otp|passcode)\b|\b\d{4,8}\b.{0,24}\bcode\b|\bcode\b.{0,24}\b\d{4,8}\b",
-            inbound_text or "", _re.IGNORECASE,
-        ):
-            notifications_push.record_event(
-                db, "verification_message", conversation_id=conversation.id, project_id=project_id,
-                dedupe_key=f"verification:{inbound_message.id}", source=platform,
-            )
     except Exception as exc:
         logger.warning("[NOTIFY] Could not record inbound alert: %s", type(exc).__name__)
 
@@ -1508,6 +1536,8 @@ async def process_webhook_event_async(event_id: str) -> None:
             return
         try:
             await handle_photon_event(db, webhook_event.payload_json or {})
+            # Drop the internal encrypted marker once handled; content stays redacted.
+            webhook_event.payload_json = verification.strip_event_marker(webhook_event.payload_json or {})
             webhook_event.processed = True
             webhook_event.error = None
         except Exception as exc:

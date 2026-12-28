@@ -44,6 +44,11 @@ RC4_ADDED_TABLES = (
     "operator_alerts",
 )
 HARDENING_ADDED_TABLES = ("runtime_leases",)
+VERIFICATION_ADDED_TABLES = (
+    "verification_messages",
+    "verification_message_owners",
+    "verification_access_logs",
+)
 
 
 def _columns(conn, table: str) -> set[str]:
@@ -120,10 +125,14 @@ def schema_report(engine: Engine) -> dict[str, Any]:
         "tables": tables,
         "missing_rc3_tables": [t for t in RC3_TABLES if t not in tables],
         "missing_rc4_tables": [t for t in RC4_ADDED_TABLES if t not in tables],
+        "missing_verification_tables": [t for t in VERIFICATION_ADDED_TABLES if t not in tables],
         "has_alembic_version": "alembic_version" in tables,
         "columns": {},
     }
-    for table in ("notification_settings", "operator_alerts", "push_subscriptions", "runtime_leases"):
+    for table in (
+        "notification_settings", "operator_alerts", "push_subscriptions", "runtime_leases",
+        "verification_messages", "verification_message_owners", "verification_access_logs",
+    ):
         if table in tables:
             report["columns"][table] = sorted(col["name"] for col in inspector.get_columns(table))
     return report

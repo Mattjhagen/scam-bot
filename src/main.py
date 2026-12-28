@@ -28,6 +28,7 @@ from .api.outbox_routes import router as outbox_router
 from .api.inbox_routes import router as inbox_router
 from .api.ai_routes import router as ai_router
 from .api.notification_routes import router as notification_router
+from .api.verification_routes import router as verification_router
 from .core.cf_access import cloudflare_access_middleware
 from .core.log_redaction import install_log_redaction
 from .core.security import security_middleware
@@ -184,6 +185,8 @@ app.include_router(outbox_router)
 app.include_router(inbox_router)
 app.include_router(ai_router)
 app.include_router(notification_router)
+app.include_router(verification_router)
+
 app.include_router(voice_console_router)
 app.include_router(settings_router)
 app.include_router(synthetic_router)

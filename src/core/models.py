@@ -1069,6 +1069,77 @@ class OperatorAlert(Base):
     metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
 
 
+class VerificationMessage(Base):
+    """One inbound message classified as verification-like, kept apart from memory/AI.
+
+    The message text stored in ConversationMessage is redacted. Any extracted code is
+    encrypted at rest in this row, with a short retention window and explicit owner
+    access rows. The code is never included in alerts, logs or analytics.
+    """
+    __tablename__ = "verification_messages"
+    __table_args__ = (
+        UniqueConstraint("project_id", "channel", "source_message_id", name="uq_verification_source_message"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    verification_uid = Column(String(80), unique=True, index=True, nullable=False)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=True, index=True)
+    inbound_message_id = Column(Integer, ForeignKey("conversation_messages.id"), nullable=True, index=True)
+    source_message_id = Column(String(200), nullable=True)
+    channel = Column(String(30), nullable=True)
+    # confirmed | suspected | ambiguous
+    classification = Column(String(30), nullable=False, default="suspected", index=True)
+    reason_codes_json = Column(JSON, default=list)
+    review_required = Column(Boolean, nullable=False, default=False, index=True)
+    # pending | reviewed | not_required
+    review_status = Column(String(30), nullable=False, default="not_required")
+    reviewed_by = Column(String(200), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    code_encrypted = Column(Text, nullable=True)
+    # available | expired | no_code | encryption_unavailable
+    code_status = Column(String(30), nullable=False, default="no_code", index=True)
+    code_error = Column(String(80), nullable=True)
+    code_purged_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class VerificationMessageOwner(Base):
+    """Owners authorized to read/reveal one verification record (snapshotted at capture)."""
+    __tablename__ = "verification_message_owners"
+    __table_args__ = (
+        UniqueConstraint("verification_id", "owner", name="uq_verification_owner"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    verification_id = Column(Integer, ForeignKey("verification_messages.id"), nullable=False, index=True)
+    owner = Column(String(200), nullable=False, index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class VerificationAccessLog(Base):
+    """Audit trail for verification capture, denied access, reveal/copy, review and expiry.
+
+    Details never include the code. Rows remain after the code is purged.
+    """
+    __tablename__ = "verification_access_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    verification_id = Column(Integer, ForeignKey("verification_messages.id"), nullable=True, index=True)
+    verification_uid = Column(String(80), nullable=False, default="", index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    owner = Column(String(200), nullable=False, default="system", index=True)
+    actor = Column(String(200), nullable=False, default="system")
+    # captured | expired | revealed | copied | reviewed | access_denied | reveal_expired |
+    # code_unavailable | decrypt_failed
+    action = Column(String(40), nullable=False, index=True)
+    detail = Column(String(300), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+
+
 class PublicShowcase(Base):
     """Administrator-approved public snapshot of a conversation for the live feed.
 

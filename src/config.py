@@ -134,6 +134,9 @@ class _Settings:
         self.PUSH_CLAIM_SECONDS = int(os.getenv("PUSH_CLAIM_SECONDS", "120"))
         # Production requires a dedicated SETTINGS_SECRET_KEY of at least this length.
         self.PUSH_SECRET_MIN_LENGTH = int(os.getenv("PUSH_SECRET_MIN_LENGTH", "32"))
+        # Verification-message codes use SETTINGS_SECRET_KEY at rest and expire after
+        # this short window (clamped to 30-3600 seconds in verification.py).
+        self.VERIFICATION_CODE_RETENTION_SECONDS = int(os.getenv("VERIFICATION_CODE_RETENTION_SECONDS", "300"))
         # Public base URL for tracked links (falls back to https://PUBLIC_HOST).
         # Set this to a separate neutral domain so links do not expose the PackieAI host.
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
