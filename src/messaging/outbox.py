@@ -200,6 +200,22 @@ def is_automated_row(row: OutboxMessage) -> bool:
     return meta.get("reply_type") in ("model", "fallback", "trusted") or row.inbound_message_id is not None
 
 
+def _notify_delivery_problem(db: Session, row: OutboxMessage, state: Optional[str] = None) -> None:
+    """Record a private delivery-failure/unknown alert. Never includes message content."""
+    final_state = state or row.state
+    if final_state not in (FAILED, UNKNOWN):
+        return
+    try:
+        from ..notifications import push as notifications_push
+        notifications_push.record_event(
+            db, "delivery_failure",
+            conversation_id=row.conversation_id, project_id=row.project_id,
+            dedupe_key=f"outbox:{row.id}:{final_state}", source="outbox",
+        )
+    except Exception:
+        pass
+
+
 def _sync_outbound_message(db: Session, row: OutboxMessage) -> None:
     """Keep the conversation-history message's delivery outcome in step with the outbox row."""
     meta = dict(row.metadata_json or {})
@@ -476,6 +492,7 @@ async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Option
         except Exception as exc:
             _mark_error(row, exc, client_configured=configured)
             _sync_outbound_message(db, row)
+            _notify_delivery_problem(db, row)
             db.commit()
             db.refresh(row)
             logger.info(
@@ -508,6 +525,7 @@ async def _dispatch_message_locked(outbox_id: int, client: Any = None) -> Option
             row.last_error = "Provider response status: failed"
             row.explanation = explain_outcome(FAILED, "RESPONSE_FAILED", row.last_error)
             _record_transition(row, FAILED, "provider response status failed")
+            _notify_delivery_problem(db, row)
         else:
             row.explanation = explain_outcome(SUBMITTED)
             _record_transition(row, SUBMITTED, f"provider accepted send request (status={status or 'unknown'})")
@@ -673,6 +691,7 @@ def apply_status_event(db: Session, event: dict) -> Optional[dict]:
             row.last_error = str(detail)[:1000]
             row.explanation = explain_outcome(FAILED, row.last_error_code, row.last_error)
             _record_transition(row, FAILED, f"provider event message.failed ({row.last_error_code})", actor="provider_event")
+            _notify_delivery_problem(db, row)
     _sync_outbound_message(db, row)
     db.commit()
     db.refresh(row)

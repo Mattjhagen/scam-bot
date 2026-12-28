@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#05070d">
     <title>Overview · PackieAI</title>
     <meta name="application-name" content="PackieAI">
     <meta name="description" content="PackieAI — Scam Intelligence &amp; Threat Operations console for honeypot conversations, evidence, cases and reporting.">
     <link rel="icon" type="image/svg+xml" href="/dashboard/favicon.svg">
     <link rel="manifest" href="/dashboard/manifest.webmanifest">
-    <link rel="apple-touch-icon" href="/dashboard/apple-touch-icon.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/dashboard/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="PackieAI">
@@ -732,6 +732,56 @@
         [data-theme="light"] .chat { background: var(--surface-2); }
 
         /* ============================================================
+           Mobile PWA: offline/session/update banners and notification controls
+           ============================================================ */
+        .system-banner {
+            position: sticky; top: var(--topbar-h); z-index: 58; display: flex; align-items: center;
+            justify-content: center; gap: 10px; flex-wrap: wrap; padding: 9px 14px;
+            font-size: 12.5px; font-weight: 550; border-bottom: 1px solid var(--border);
+        }
+        .system-banner.offline { background: #3b2a08; color: #fde68a; border-color: rgba(251, 191, 36, 0.4); }
+        .system-banner.danger { background: #3b1018; color: #fecdd3; border-color: rgba(251, 113, 133, 0.45); }
+        .system-banner.warn { background: #2b1d3f; color: #ddd6fe; border-color: rgba(196, 181, 253, 0.35); }
+        .system-banner.info { background: #0b2a3d; color: #bae6fd; border-color: rgba(56, 189, 248, 0.35); }
+        [data-theme="light"] .system-banner.offline { background: #fef3c7; color: #78350f; }
+        [data-theme="light"] .system-banner.danger { background: #ffe4e6; color: #881337; }
+        [data-theme="light"] .system-banner.warn { background: #ede9fe; color: #4c1d95; }
+        [data-theme="light"] .system-banner.info { background: #e0f2fe; color: #075985; }
+        .system-banner .btn { height: 28px; }
+        .notif-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 6px; }
+        .notif-panel-head strong { font-size: 13px; color: var(--text-strong); }
+        .notif-panel-state { padding: 0 10px 8px; font-size: 11.5px; color: var(--muted); }
+        .notif-panel-silence { margin: 0 8px 8px; padding: 8px 10px; border-radius: 9px; background: var(--violet-soft); border: 1px solid var(--border); font-size: 11.5px; color: var(--text); }
+        .notif-panel-silence .row { gap: 6px; margin-top: 6px; }
+        .notif-panel-silence .btn { height: 27px; }
+        .push-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 10px 0 4px; }
+        .push-box { padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); min-width: 0; }
+        .push-box h3 { margin: 0 0 7px; }
+        .push-box p { margin-bottom: 8px; }
+        .push-events { display: grid; gap: 8px; margin-top: 8px; }
+        .push-event-row { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--input-bg); cursor: pointer; }
+        .push-event-row input { margin-top: 2px; flex: none; }
+        .push-event-row .pe-main { min-width: 0; }
+        .push-event-row .pe-title { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
+        .push-event-row .pe-desc { display: block; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+        .push-device { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--input-bg); margin-top: 7px; }
+        .push-device .pd-main { min-width: 0; flex: 1; }
+        .push-device .pd-name { font-size: 12.5px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+        .push-device .pd-sub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+        .push-status-line { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+        .push-status-line.ok { color: var(--success); }
+        .push-status-line.bad { color: var(--danger); }
+        .push-status-line.warn { color: var(--warning); }
+        .silence-quick { display: flex; flex-wrap: wrap; gap: 7px; margin: 7px 0; }
+        .notif-alert-list { display: grid; gap: 7px; margin-top: 8px; }
+        .notif-alert { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--input-bg); }
+        .notif-alert.unread { border-color: rgba(124, 108, 255, 0.55); }
+        .notif-alert .na-main { min-width: 0; flex: 1; }
+        .notif-alert .na-title { font-size: 12.5px; font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
+        .notif-alert .na-body { font-size: 11.5px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+        .notif-alert .na-meta { font-size: 10.5px; color: var(--muted-2); margin-top: 3px; overflow-wrap: anywhere; }
+
+        /* ============================================================
            Responsive
            ============================================================ */
         @media (max-width: 1320px) {
@@ -790,8 +840,49 @@
             .page-actions { width: 100%; }
             .page-head { margin-bottom: 14px; }
         }
+        @media (max-width: 760px) {
+            html { -webkit-text-size-adjust: 100%; }
+            body { font-size: 15px; }
+            button, .btn, .icon-btn, .nav-item, .menu-item, .notif-item, .search-result { touch-action: manipulation; }
+            .btn, .btn-sm, .icon-btn, .menu-item, .notif-item, select, input, textarea, .form-row input, .form-row select, .form-row textarea, .inbox-composer textarea, .search-box, .field {
+                min-height: 44px;
+            }
+            .btn-sm { height: auto; padding-top: 8px; padding-bottom: 8px; }
+            .icon-btn { width: 44px; height: 44px; }
+            .menu-item, .notif-item { padding: 11px 10px; }
+            select, input, textarea, .form-row input, .form-row select, .form-row textarea, .inbox-composer textarea, .search-box, .field, .composer-row .btn {
+                font-size: 16px;
+            }
+            .dropdown-menu { right: -4px; max-width: calc(100vw - 16px); max-height: min(78vh, 620px); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+            .dropdown-wide { width: min(370px, calc(100vw - 16px)); }
+            .topbar { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+            .inbox-col.list-col { max-height: 46vh; }
+            .thread-panel { min-height: 60vh; }
+            .thread-foot .btn, .composer-row .btn { flex: 1 1 auto; }
+            .modal { width: calc(100vw - 16px); max-height: 90vh; padding: 16px; border-radius: 14px; }
+            .card { padding: 14px; border-radius: 14px; }
+            .notif-alert, .push-device { align-items: stretch; flex-direction: column; }
+            .notif-alert .btn, .push-device .btn { width: 100%; }
+            .system-banner { justify-content: flex-start; padding: 9px 12px; }
+            .skip-link { top: -56px; }
+            .toast { max-width: calc(100vw - 20px); }
+        }
         @media (max-width: 420px) {
             .status-pill, #quick-actions-btn { display: none; }
+            .notif-panel-head { align-items: flex-start; }
+            .silence-quick .btn { flex: 1 1 calc(50% - 7px); }
+        }
+        @supports (padding: env(safe-area-inset-top)) {
+            .topbar {
+                padding-top: env(safe-area-inset-top);
+                height: calc(var(--topbar-h) + env(safe-area-inset-top));
+                padding-left: max(16px, env(safe-area-inset-left));
+                padding-right: max(16px, env(safe-area-inset-right));
+            }
+            .sidebar { top: calc(var(--topbar-h) + env(safe-area-inset-top)); padding-bottom: env(safe-area-inset-bottom); }
+            .system-banner { top: calc(var(--topbar-h) + env(safe-area-inset-top)); }
+            .main { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+            .toast { bottom: max(18px, calc(12px + env(safe-area-inset-bottom))); }
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
@@ -861,7 +952,9 @@
                 <div class="menu-sep"></div>
                 <button class="menu-item" type="button" role="menuitem" onclick="showTab('settings')"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg> Settings &amp; API key</button>
                 <button class="menu-item" type="button" role="menuitem" onclick="showTab('setup')"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg> Integrations &amp; setup</button>
-                <button class="menu-item" type="button" role="menuitem" id="alerts-btn" onclick="enableAlerts()">Enable alerts</button>
+                <button class="menu-item" type="button" role="menuitem" id="alerts-btn" onclick="openNotificationSettings()">Notification settings</button>
+                <button class="menu-item" type="button" role="menuitem" id="install-app-btn" onclick="installDashboardApp()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Install app</button>
+                <button class="menu-item" type="button" role="menuitem" id="signout-btn" onclick="signOutDashboard()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg> Sign out</button>
                 <div class="menu-sep"></div>
                 <div class="menu-label">Appearance</div>
                 <div class="row" style="padding:2px 10px 8px">
@@ -874,6 +967,11 @@
         </div>
     </div>
 </header>
+
+<div id="offline-banner" class="system-banner offline hidden" role="status" aria-live="polite">You are offline. Dashboard actions are disabled and nothing will be sent until you reconnect.</div>
+<div id="session-banner" class="system-banner danger hidden" role="alert">Your session expired or is not authorized. Sign in again to continue. <button class="btn btn-sm btn-ghost" type="button" onclick="reloadForSignIn()">Sign in again</button> <button class="btn btn-sm btn-ghost" type="button" onclick="signOutDashboard()">Sign out</button></div>
+<div id="notification-silence-banner" class="system-banner warn hidden" role="status" aria-live="polite"></div>
+<div id="update-banner" class="system-banner info hidden" role="status">A new version of the dashboard is ready. <button class="btn btn-sm btn-ghost" type="button" onclick="applyAppUpdate()">Reload to update</button></div>
 
 <div class="app-shell" id="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
@@ -1637,6 +1735,63 @@
                 </div>
             </div>
         </div>
+        <div class="card" id="notifications-card">
+            <div class="spread"><h2>Notifications &amp; Alerts</h2><button class="btn btn-sm btn-ghost" onclick="loadNotificationSettings()">Refresh</button></div>
+            <p class="muted" style="margin-bottom:10px">Notifications are opt-in and best effort. Alerts are always recorded here, even while push is silenced or in quiet hours. Lock-screen notifications never include message text, phone numbers, verification codes or case details.</p>
+            <div class="push-controls">
+                <div class="push-box">
+                    <h3>Master control</h3>
+                    <label class="muted" style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><input type="checkbox" id="notif-master-toggle" onchange="saveNotificationSettings()"> Push notifications on</label>
+                    <div class="push-status-line" id="notif-permission-status">Checking browser permission...</div>
+                    <div class="push-status-line" id="notif-device-status">Checking registered devices...</div>
+                    <div class="push-status-line" id="notif-server-status"></div>
+                    <div class="row" style="margin-top:9px">
+                        <button class="btn btn-sm" type="button" id="btn-enable-push" onclick="enablePushNotifications()">Enable on this device</button>
+                        <button class="btn btn-sm btn-ghost" type="button" onclick="sendTestNotification()">Send test alert</button>
+                    </div>
+                    <p class="muted" style="margin-top:8px;font-size:11.5px">iPhone/iPad: install to the Home Screen first (iOS 16.4+), then allow notifications. Android: Chrome supports web push. A granted permission does not guarantee delivery.</p>
+                </div>
+                <div class="push-box">
+                    <h3>Silence</h3>
+                    <p class="muted" id="notif-silence-status">Notifications are not silenced.</p>
+                    <div class="silence-quick">
+                        <button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotifications(60)">1 hour</button>
+                        <button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotifications(480)">8 hours</button>
+                        <button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotifications(1440)">24 hours</button>
+                        <button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotificationsIndefinite()">Until I turn it back on</button>
+                        <button class="btn btn-sm" type="button" onclick="clearNotificationSilence()">Turn back on now</button>
+                    </div>
+                    <div class="row">
+                        <input type="number" id="notif-silence-custom-minutes" min="1" max="43200" step="1" placeholder="Custom minutes" aria-label="Custom silence minutes" style="max-width:160px">
+                        <button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotificationsCustom()">Silence for custom duration</button>
+                    </div>
+                    <p class="muted" style="margin-top:6px;font-size:11.5px">Silence only pauses push. Message processing, scheduled jobs and dashboard alerts keep running.</p>
+                </div>
+                <div class="push-box">
+                    <h3>Quiet hours</h3>
+                    <label class="muted" style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><input type="checkbox" id="notif-quiet-enabled"> Suppress push during quiet hours</label>
+                    <div class="row">
+                        <input type="time" id="notif-quiet-start" value="22:00" aria-label="Quiet hours start">
+                        <input type="time" id="notif-quiet-end" value="07:00" aria-label="Quiet hours end">
+                    </div>
+                    <div class="row" style="margin-top:7px">
+                        <input type="text" id="notif-quiet-tz" value="UTC" placeholder="IANA time zone, e.g. America/New_York" aria-label="Quiet hours time zone">
+                        <button class="btn btn-sm" type="button" onclick="saveNotificationSettings()">Save quiet hours</button>
+                    </div>
+                    <p class="muted" id="notif-quiet-status" style="margin-top:6px;font-size:11.5px"></p>
+                </div>
+            </div>
+            <h3>Event preferences</h3>
+            <div class="push-events" id="notif-events-list"><span class="muted">Loading event preferences...</span></div>
+            <h3 style="margin-top:14px">Registered devices</h3>
+            <p class="muted">A device is registered only after permission is granted and the server accepted its subscription. Removing a device erases its stored endpoint and keys on the server.</p>
+            <div id="notif-device-list"></div>
+            <h3 style="margin-top:14px">Recent alerts</h3>
+            <p class="muted">Private alert summaries. Full conversation details stay in the authenticated Inbox.</p>
+            <div class="notif-alert-list" id="notif-alert-list"><span class="muted">Loading alerts...</span></div>
+            <p class="push-status-line" id="notif-settings-status" role="status"></p>
+            <div class="row" style="margin-top:10px"><button class="btn btn-sm btn-ghost" type="button" onclick="installDashboardApp()">Install app on this device</button><span class="muted" id="notif-install-status"></span></div>
+        </div>
         <div class="card">
             <div class="spread"><h2>AI Providers</h2><button class="btn btn-sm btn-ghost" onclick="loadSettings()">Refresh</button></div>
             <p class="muted" style="margin-bottom:10px">Add any OpenAI-compatible server: Groq, OpenAI, OpenRouter, Together, or a local server like Ollama. For Ollama use a Base URL such as <code>http://host.docker.internal:11434/v1</code> and leave the API key blank (a placeholder key is sent). Keys are encrypted on the server and never shown again.</p>
@@ -1781,6 +1936,8 @@
 const state = {
     apiKey: localStorage.getItem('packieai_api_key') || localStorage.getItem('scambot_api_key') || '',
     cfAuth: false,
+    sessionExpired: false,
+    teamDomain: '',
     conversations: [],
     personas: [],
     numbers: [],
@@ -1789,6 +1946,144 @@ const state = {
 };
 
 function authReady() { return !!(state.apiKey || state.cfAuth); }
+
+function updateConnectivity() {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const banner = document.getElementById('offline-banner');
+    if (banner) banner.classList.toggle('hidden', !offline);
+    if (document.body) document.body.classList.toggle('is-offline', offline);
+    return !offline;
+}
+
+function showSessionExpired() {
+    state.sessionExpired = true;
+    const banner = document.getElementById('session-banner');
+    if (banner) banner.classList.remove('hidden');
+}
+
+function reloadForSignIn() {
+    window.location.reload();
+}
+
+async function signOutDashboard() {
+    closeMenus();
+    try {
+        const subId = notifLocalGet('packieai_push_subscription_id');
+        if (subId && authReady()) {
+            await api('/api/notifications/subscriptions/' + encodeURIComponent(subId), { method: 'DELETE' }).catch(function () {});
+        }
+    } catch (e) {}
+    try {
+        if (pushSupported()) {
+            const reg = await navigator.serviceWorker.getRegistration('/dashboard/');
+            const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+            if (sub) await sub.unsubscribe();
+        }
+    } catch (e) {}
+    ['packieai_api_key', 'scambot_api_key', 'packieai_notif_seen', 'packieai_push_subscription_id', 'packieai_alert_snapshot'].forEach(function (key) {
+        try { localStorage.removeItem(key); } catch (e) {}
+    });
+    try { sessionStorage.clear(); } catch (e) {}
+    state.apiKey = '';
+    state.cfAuth = false;
+    state.sessionExpired = false;
+    notifState.status = null;
+    let team = state.teamDomain || '';
+    if (!team) {
+        try {
+            const response = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+            if (response.ok) { const me = await response.json(); team = me.team_domain || ''; }
+        } catch (e) {}
+    }
+    if (team) {
+        window.location.href = 'https://' + team + '/cdn-cgi/access/logout';
+        return;
+    }
+    window.location.href = '/dashboard/';
+}
+
+function installDashboardApp() {
+    closeMenus();
+    const status = document.getElementById('notif-install-status');
+    if (notifState.deferredInstallPrompt) {
+        const promptEvent = notifState.deferredInstallPrompt;
+        notifState.deferredInstallPrompt = null;
+        promptEvent.prompt();
+        if (promptEvent.userChoice) promptEvent.userChoice.then(function (choice) {
+            showToast(choice && choice.outcome === 'accepted' ? 'Install prompt accepted' : 'Install prompt dismissed', 'info');
+        }).catch(function () {});
+        return;
+    }
+    const ua = navigator.userAgent || '';
+    let text = 'Open your browser menu and choose Install app or Add to Home Screen.';
+    if (/iPhone|iPad|iPod/i.test(ua)) text = 'On iPhone or iPad: tap Share, then Add to Home Screen. Open the installed app to allow notifications (iOS 16.4+).';
+    else if (/Android/i.test(ua)) text = 'On Android: open the browser menu and tap Install app or Add to Home screen.';
+    if (status) status.textContent = text;
+    showToast(text, 'info');
+}
+
+function applyAppUpdate() {
+    if (notifState.waitingWorker) {
+        notifState.reloadOnControllerChange = true;
+        try { notifState.waitingWorker.postMessage({ type: 'SKIP_WAITING' }); } catch (e) { window.location.reload(); return; }
+        setTimeout(function () { window.location.reload(); }, 1200);
+        return;
+    }
+    window.location.reload();
+}
+
+function showUpdateBanner(worker) {
+    notifState.waitingWorker = worker || null;
+    notifState.updatePending = true;
+    const banner = document.getElementById('update-banner');
+    if (banner) banner.classList.remove('hidden');
+}
+
+function registerPackieServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.addEventListener('message', function (event) {
+        const data = event.data || {};
+        if (data.type === 'push-subscription-changed') {
+            showToast('This device push subscription changed. Open Settings to enable notifications again.', 'info');
+            if (authReady()) loadNotificationSettings();
+        }
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (notifState.reloadOnControllerChange) window.location.reload();
+    });
+    window.addEventListener('beforeinstallprompt', function (event) {
+        event.preventDefault();
+        notifState.deferredInstallPrompt = event;
+    });
+    window.addEventListener('appinstalled', function () {
+        notifState.deferredInstallPrompt = null;
+        showToast('PackieAI installed');
+    });
+    window.addEventListener('online', function () {
+        updateConnectivity();
+        showToast('Back online. Refresh to load current data; no offline action was replayed.', 'info');
+        if (authReady()) { loadNotifications(); if (PACKIE.tab === 'settings') loadNotificationSettings(); }
+    });
+    window.addEventListener('offline', function () {
+        updateConnectivity();
+        showToast('You are offline. Dashboard actions are disabled.', 'error');
+    });
+    updateConnectivity();
+    window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/dashboard/sw.js', { scope: '/dashboard/', updateViaCache: 'none' }).then(function (reg) {
+            if (reg.waiting && navigator.serviceWorker.controller) showUpdateBanner(reg.waiting);
+            reg.addEventListener('updatefound', function () {
+                const next = reg.installing;
+                if (!next) return;
+                next.addEventListener('statechange', function () {
+                    if (next.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(next);
+                });
+            });
+            reg.update().catch(function () {});
+            setInterval(function () { reg.update().catch(function () {}); }, 30 * 60 * 1000);
+        }).catch(function () {});
+    });
+}
 
 function readCookie(name) {
     try {
@@ -1838,87 +2133,383 @@ function showToast(message, type) {
     setTimeout(() => toast.classList.add('hidden'), 3500);
 }
 
-// --- PWA alerts: notify on new tracked-link hits and new conversations ---
+// --- Private push notifications, alert history, silence and quiet hours ---
 const alerts = { timer: null };
+const notifState = { status: null, deferredInstallPrompt: null, waitingWorker: null, updatePending: false };
 
 function alertsSupported() { return 'Notification' in window; }
+function pushSupported() { return alertsSupported() && 'serviceWorker' in navigator && 'PushManager' in window; }
+function notifLocalGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function notifLocalSet(key, value) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) {} }
+
+function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    const output = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+    return output;
+}
+
+function deviceLabel() {
+    const ua = navigator.userAgent || '';
+    if (/iPhone|iPad|iPod/i.test(ua)) return 'iPhone / iPad app';
+    if (/Android/i.test(ua)) return 'Android app';
+    if (/Macintosh/i.test(ua)) return 'Mac browser';
+    if (/Windows/i.test(ua)) return 'Windows browser';
+    return 'Browser device';
+}
 
 function updateAlertsButton() {
     const btn = document.getElementById('alerts-btn');
     if (!btn) return;
-    if (!alertsSupported()) { btn.textContent = 'Alerts not supported'; btn.disabled = true; return; }
-    if (Notification.permission === 'granted') btn.textContent = 'Alerts on';
-    else if (Notification.permission === 'denied') btn.textContent = 'Alerts blocked';
-    else btn.textContent = 'Enable alerts';
+    const st = notifState.status || {};
+    const settings = st.settings || {};
+    if (!alertsSupported()) { btn.textContent = 'Notification settings (not supported here)'; return; }
+    if (!authReady()) { btn.textContent = 'Notification settings (sign in)'; return; }
+    if (settings.silence_active) btn.textContent = 'Notification settings (silenced)';
+    else if (settings.master_enabled === false) btn.textContent = 'Notification settings (push off)';
+    else if (Notification.permission === 'granted') btn.textContent = 'Notification settings (permission on)';
+    else if (Notification.permission === 'denied') btn.textContent = 'Notification settings (blocked)';
+    else btn.textContent = 'Notification settings (opt in)';
 }
 
-async function enableAlerts() {
-    if (!alertsSupported()) { showToast('This browser does not support notifications', 'error'); return; }
-    if (Notification.permission === 'default') await Notification.requestPermission();
-    updateAlertsButton();
-    if (Notification.permission === 'granted') {
-        showToast('Alerts on for new hits and conversations');
-        startAlertPolling(true);
-    } else if (Notification.permission === 'denied') {
-        showToast('Notifications are blocked in your browser settings', 'error');
+function openNotificationSettings() {
+    closeMenus();
+    if (typeof showTab === 'function') showTab('settings');
+    const card = document.getElementById('notifications-card');
+    if (card) setTimeout(function () { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 80);
+    if (authReady()) loadNotificationSettings();
+}
+
+async function enableAlerts() { return enablePushNotifications(); }
+
+async function ensureNotificationStatus(force) {
+    if (!authReady()) return null;
+    if (notifState.status && !force) return notifState.status;
+    const data = await api('/api/notifications');
+    notifState.status = data;
+    return data;
+}
+
+function notificationPermission() {
+    return ('Notification' in window) ? Notification.permission : 'unsupported';
+}
+
+function notificationPermissionLabel() {
+    const permission = notificationPermission();
+    if (permission === 'unsupported') return 'not supported by this browser';
+    if (permission === 'granted') return 'granted';
+    if (permission === 'denied') return 'blocked in browser settings';
+    return 'not granted yet';
+}
+
+function renderNotificationBanner(payload) {
+    const banner = document.getElementById('notification-silence-banner');
+    if (!banner) return;
+    const settings = (payload && payload.settings) || {};
+    const silence = settings.silence || {};
+    if (silence.active) {
+        let when = 'until you turn it back on';
+        if (silence.ends_at) {
+            const ends = new Date(silence.ends_at);
+            when = 'until ' + ends.toLocaleString() + ' (' + fmtTimeAgo(silence.ends_at).replace(' ago', '') + ' from now)';
+        }
+        banner.className = 'system-banner warn';
+        banner.innerHTML = '<span>Notifications are silenced ' + esc(when) + '. Alerts are still recorded in the dashboard.</span> ' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="clearNotificationSilence()">Turn back on</button>' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="openNotificationSettings()">Settings</button>';
+    } else if (settings.master_enabled === false) {
+        banner.className = 'system-banner warn';
+        banner.innerHTML = '<span>Push notifications are off. Alerts are still recorded in the dashboard.</span> ' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="openNotificationSettings()">Turn on</button>';
+    } else if (settings.quiet_active_now) {
+        banner.className = 'system-banner info';
+        banner.innerHTML = '<span>Quiet hours are active now. Push is paused; alerts are still recorded.</span> ' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="openNotificationSettings()">Settings</button>';
     } else {
-        showToast('Notifications were not allowed', 'error');
+        banner.className = 'system-banner warn hidden';
+        banner.innerHTML = '';
     }
 }
 
-async function showAlert(title, body, tag) {
-    try {
-        if (!alertsSupported() || Notification.permission !== 'granted') return;
-        const options = { body: body, icon: '/dashboard/icon-192.png', badge: '/dashboard/icon-192.png', tag: tag || (title + '|' + body), renotify: true };
-        if ('serviceWorker' in navigator) {
-            const reg = await navigator.serviceWorker.getRegistration('/dashboard/');
-            if (reg && reg.showNotification) { await reg.showNotification(title, options); return; }
+function renderNotificationSettings(payload) {
+    if (!payload) return;
+    const settings = payload.settings || {};
+    const server = payload.server || {};
+    const master = document.getElementById('notif-master-toggle');
+    if (master) master.checked = !!settings.master_enabled;
+    const quietOn = document.getElementById('notif-quiet-enabled');
+    if (quietOn) quietOn.checked = !!(settings.quiet_hours && settings.quiet_hours.enabled);
+    const qStart = document.getElementById('notif-quiet-start');
+    if (qStart && settings.quiet_hours) qStart.value = settings.quiet_hours.start || '22:00';
+    const qEnd = document.getElementById('notif-quiet-end');
+    if (qEnd && settings.quiet_hours) qEnd.value = settings.quiet_hours.end || '07:00';
+    const qTz = document.getElementById('notif-quiet-tz');
+    if (qTz && settings.quiet_hours) qTz.value = settings.quiet_hours.timezone || 'UTC';
+    const quietStatus = document.getElementById('notif-quiet-status');
+    if (quietStatus) {
+        quietStatus.textContent = settings.quiet_hours && settings.quiet_hours.enabled
+            ? ('Quiet hours ' + (settings.quiet_hours.start || '22:00') + '-' + (settings.quiet_hours.end || '07:00') + ' ' + (settings.quiet_hours.timezone || 'UTC') + (settings.quiet_active_now ? ' - active now.' : ' - not active now.'))
+            : 'Quiet hours are off.';
+    }
+    const permEl = document.getElementById('notif-permission-status');
+    if (permEl) {
+        permEl.textContent = 'Browser permission: ' + notificationPermissionLabel() + '. Permission granted does not guarantee delivery.';
+        const permission = notificationPermission();
+        permEl.className = 'push-status-line ' + (permission === 'granted' ? 'ok' : (permission === 'denied' ? 'bad' : 'warn'));
+    }
+    const serverEl = document.getElementById('notif-server-status');
+    if (serverEl) {
+        serverEl.textContent = server.push_configured
+            ? 'Server push keys are configured. Delivery is still best effort.'
+            : 'Server push keys are not configured. Set PUSH_VAPID_PRIVATE_KEY, PUSH_VAPID_PUBLIC_KEY and PUSH_VAPID_SUBJECT on the server.';
+        serverEl.className = 'push-status-line ' + (server.push_configured ? 'ok' : 'warn');
+    }
+    const eventsBox = document.getElementById('notif-events-list');
+    if (eventsBox) {
+        const events = settings.events || [];
+        eventsBox.innerHTML = events.length ? events.map(function (ev) {
+            return '<label class="push-event-row"><input type="checkbox" data-notif-event="' + esc(ev.key) + '"' + (ev.enabled ? ' checked' : '') + ' onchange="saveNotificationSettings()">' +
+                '<span class="pe-main"><span class="pe-title">' + esc(ev.label) + '</span><span class="pe-desc">' + esc(ev.description) + '</span></span></label>';
+        }).join('') : '<span class="muted">No event preferences available.</span>';
+    }
+    const devices = payload.subscriptions || [];
+    const activeDevices = devices.filter(function (d) { return d.active; });
+    const deviceStatus = document.getElementById('notif-device-status');
+    if (deviceStatus) {
+        deviceStatus.textContent = activeDevices.length
+            ? (activeDevices.length + ' registered device' + (activeDevices.length === 1 ? '' : 's') + ' for this operator.')
+            : 'No device is registered yet. Click Enable on this device to opt in.';
+        deviceStatus.className = 'push-status-line ' + (activeDevices.length ? 'ok' : 'warn');
+    }
+    const deviceBox = document.getElementById('notif-device-list');
+    if (deviceBox) {
+        deviceBox.innerHTML = devices.length ? devices.map(function (d) {
+            const sub = [d.active ? 'registered' : 'removed (' + (d.disabled_reason || 'revoked') + ')', 'added ' + fmtTimeAgo(d.created_at), d.last_success_at ? 'last sent ' + fmtTimeAgo(d.last_success_at) : 'no successful push yet'].filter(Boolean).join(' · ');
+            return '<div class="push-device"><div class="pd-main"><div class="pd-name">' + esc(d.label || 'Browser device') + '</div><div class="pd-sub">' + esc(sub) + '</div></div>' +
+                (d.active ? '<button class="btn btn-sm btn-danger" type="button" onclick="removePushDevice(\'' + esc(d.subscription_id) + '\')">Remove device</button>' : '') + '</div>';
+        }).join('') : '<p class="muted">No devices registered for this operator.</p>';
+    }
+    const alertsBox = document.getElementById('notif-alert-list');
+    if (alertsBox) {
+        const items = (payload.alerts && payload.alerts.items) || [];
+        alertsBox.innerHTML = items.length ? items.slice(0, 20).map(function (a) {
+            const push = 'Push: ' + (a.push_status || 'pending') + (a.push_reason ? ' (' + a.push_reason + ')' : '');
+            return '<div class="notif-alert' + (a.read ? '' : ' unread') + '"><div class="na-main"><div class="na-title">' + esc(a.title) + '</div><div class="na-body">' + esc(a.body) + '</div>' +
+                '<div class="na-meta">' + esc(fmtTimeAgo(a.created_at)) + ' · ' + esc(push) + '</div></div>' +
+                (a.read ? '' : '<button class="btn btn-sm btn-ghost" type="button" onclick="markNotificationRead(\'' + esc(a.alert_id) + '\')">Mark read</button>') + '</div>';
+        }).join('') : '<p class="muted">No alerts recorded yet. Alerts appear here even while push is silenced.</p>';
+    }
+    const silEl = document.getElementById('notif-silence-status');
+    if (silEl) {
+        const s = settings.silence || {};
+        if (s.active) {
+            silEl.textContent = 'Silenced ' + (s.indefinite ? 'until you turn it back on' : ('until ' + new Date(s.ends_at).toLocaleString())) + '. Alerts are still recorded.';
+            silEl.className = 'muted';
+        } else {
+            silEl.textContent = 'Notifications are not silenced.';
+            silEl.className = 'muted';
         }
-        new Notification(title, options);
+    }
+    renderNotificationBanner(payload);
+    updateAlertsButton();
+    refreshLocalPushState(payload);
+}
+
+async function refreshLocalPushState(payload) {
+    const el = document.getElementById('notif-device-status');
+    if (!el || !payload) return;
+    if (!pushSupported()) return;
+    try {
+        const reg = await navigator.serviceWorker.getRegistration('/dashboard/');
+        const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        if (notificationPermission() === 'granted' && !sub) {
+            el.textContent = (payload.subscriptions || []).filter(function (d) { return d.active; }).length
+                ? 'Browser permission granted. This browser has no active push subscription; click Enable on this device to register it.'
+                : 'Browser permission granted, but this device is not registered yet. Click Enable on this device.';
+            el.className = 'push-status-line warn';
+        } else if (sub && !notifState.status.error) {
+            const active = (payload.subscriptions || []).filter(function (d) { return d.active; }).length;
+            el.textContent = 'This browser has a push subscription. ' + active + ' registered device' + (active === 1 ? '' : 's') + ' for this operator.';
+            el.className = 'push-status-line ok';
+        }
     } catch (e) {}
 }
 
-async function pollAlerts() {
-    if (!authReady() || !alertsSupported() || Notification.permission !== 'granted') return;
+async function loadNotificationSettings() {
+    if (!authReady()) {
+        const el = document.getElementById('notif-settings-status');
+        if (el) el.textContent = 'Sign in to manage notifications.';
+        return;
+    }
     try {
-        const stats = await api('/api/stats');
-        const snap = {
-            hits: stats.tracked_hits || 0,
-            conversations: stats.conversations || 0,
-            scams: stats.scam_conversations || 0,
-        };
-        const key = 'packieai_alert_snapshot';
-        let prev = null;
-        try { prev = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
-        if (prev) {
-            const newHits = snap.hits - (prev.hits || 0);
-            const newConvs = snap.conversations - (prev.conversations || 0);
-            const newScams = snap.scams - (prev.scams || 0);
-            if (newHits > 0) {
-                await showAlert('New tracked link hit', newHits + ' new open' + (newHits > 1 ? 's' : '') + ' on your photo links.', 'hits');
-            }
-            if (newConvs > 0) {
-                await showAlert(newScams > 0 ? 'New scam conversation' : 'New conversation', newConvs + ' new conversation' + (newConvs > 1 ? 's' : '') + ' in the honeypot inbox.', 'convs');
-            }
+        const data = await api('/api/notifications');
+        notifState.status = data;
+        renderNotificationSettings(data);
+        const el = document.getElementById('notif-settings-status');
+        if (el) { el.textContent = ''; el.className = 'push-status-line'; }
+    } catch (err) {
+        const el = document.getElementById('notif-settings-status');
+        if (el) { el.textContent = err.message || 'Could not load notification settings.'; el.className = 'push-status-line bad'; }
+    }
+}
+
+async function saveNotificationSettings() {
+    if (!authReady()) { showToast('Sign in to change notification settings', 'error'); return; }
+    const master = document.getElementById('notif-master-toggle');
+    const prefs = {};
+    document.querySelectorAll('[data-notif-event]').forEach(function (cb) { prefs[cb.getAttribute('data-notif-event')] = !!cb.checked; });
+    const payload = {
+        master_enabled: master ? !!master.checked : true,
+        event_preferences: prefs,
+        quiet_hours_enabled: !!(document.getElementById('notif-quiet-enabled') || {}).checked,
+        quiet_start: (document.getElementById('notif-quiet-start') || {}).value || '22:00',
+        quiet_end: (document.getElementById('notif-quiet-end') || {}).value || '07:00',
+        timezone: ((document.getElementById('notif-quiet-tz') || {}).value || 'UTC').trim() || 'UTC'
+    };
+    try {
+        const updated = await api('/api/notifications/settings', { method: 'PATCH', body: JSON.stringify(payload) });
+        if (notifState.status) notifState.status.settings = updated;
+        await loadNotificationSettings();
+        showToast('Notification settings saved');
+    } catch (err) {
+        showToast('Could not save notification settings: ' + err.message, 'error');
+        await loadNotificationSettings();
+    }
+}
+
+async function changeSilence(payload, message) {
+    if (!authReady()) { showToast('Sign in to change silence', 'error'); return; }
+    try {
+        await api('/api/notifications/silence', { method: 'POST', body: JSON.stringify(payload) });
+        await loadNotificationSettings();
+        showToast(message);
+    } catch (err) { showToast('Could not change silence: ' + err.message, 'error'); }
+}
+function silenceNotifications(minutes) { return changeSilence({ minutes: minutes }, 'Push notifications silenced. Alerts are still recorded.'); }
+function silenceNotificationsIndefinite() { return changeSilence({ indefinite: true }, 'Push notifications silenced until you turn them back on.'); }
+function silenceNotificationsCustom() {
+    const input = document.getElementById('notif-silence-custom-minutes');
+    const minutes = Number(input ? input.value : 0);
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 43200) { showToast('Enter a custom silence from 1 to 43200 minutes', 'error'); return; }
+    return changeSilence({ minutes: Math.round(minutes) }, 'Push notifications silenced for ' + Math.round(minutes) + ' minute(s).');
+}
+function clearNotificationSilence() { return changeSilence({ clear: true }, 'Push notifications are back on.'); }
+
+async function enablePushNotifications() {
+    if (!authReady()) { showToast('Sign in first', 'error'); return; }
+    if (!pushSupported()) {
+        showToast(alertsSupported() ? 'This browser does not support Web Push or service workers. Add the dashboard to your Home Screen on iOS 16.4+ or use Chrome on Android.' : 'This browser does not support notifications', 'error');
+        return;
+    }
+    try {
+        const status = await ensureNotificationStatus(true);
+        if (!status || !status.server || !status.server.push_configured) {
+            showToast('Push notifications are not configured on the server.', 'error');
+            return;
         }
-        localStorage.setItem(key, JSON.stringify(snap));
-    } catch (e) {}
+        if (notificationPermission() === 'default') await Notification.requestPermission();
+        if (notificationPermission() !== 'granted') {
+            showToast(notificationPermission() === 'denied' ? 'Notifications are blocked in your browser or device settings.' : 'Notification permission was not granted.', 'error');
+            await loadNotificationSettings();
+            return;
+        }
+        const reg = await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+            sub = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: urlBase64ToUint8Array(status.server.vapid_public_key)
+            });
+        }
+        const body = sub.toJSON ? sub.toJSON() : { endpoint: sub.endpoint, keys: { p256dh: '', auth: '' } };
+        const saved = await api('/api/notifications/subscriptions', {
+            method: 'POST',
+            body: JSON.stringify({ subscription: { endpoint: body.endpoint, keys: body.keys || {} }, label: deviceLabel() })
+        });
+        notifLocalSet('packieai_push_subscription_id', saved.subscription_id);
+        await loadNotificationSettings();
+        showToast('This device is registered for private alerts. Delivery is best effort.');
+    } catch (err) {
+        showToast('Could not enable push notifications: ' + err.message, 'error');
+        await loadNotificationSettings();
+    }
+}
+
+async function removePushDevice(subscriptionId) {
+    if (!(await confirmAction('Remove this device from push notifications? Its stored endpoint and keys will be erased on the server.', { title: 'Remove notification device', confirmLabel: 'Remove device' }))) return;
+    try {
+        await api('/api/notifications/subscriptions/' + encodeURIComponent(subscriptionId), { method: 'DELETE' });
+        if (notifLocalGet('packieai_push_subscription_id') === subscriptionId) {
+            notifLocalSet('packieai_push_subscription_id', null);
+            try {
+                const reg = await navigator.serviceWorker.getRegistration('/dashboard/');
+                const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+                if (sub) await sub.unsubscribe();
+            } catch (e) {}
+        }
+        await loadNotificationSettings();
+        showToast('Device removed from push notifications');
+    } catch (err) { showToast('Could not remove device: ' + err.message, 'error'); }
+}
+
+async function sendTestNotification() {
+    if (!authReady()) { showToast('Sign in first', 'error'); return; }
+    try {
+        const data = await api('/api/notifications/test', { method: 'POST', body: JSON.stringify({}) });
+        const alert = data.alert || {};
+        await loadNotificationSettings();
+        showToast('Test alert recorded. Push: ' + (alert.push_status || 'pending') + (alert.push_reason ? ' (' + alert.push_reason + ')' : '') + '. Delivery is not guaranteed.');
+    } catch (err) { showToast('Could not send test alert: ' + err.message, 'error'); }
+}
+
+async function markNotificationRead(alertId) {
+    try {
+        await api('/api/notifications/alerts/read', { method: 'POST', body: JSON.stringify({ alert_ids: [alertId] }) });
+        await loadNotificationSettings();
+        loadNotifications();
+    } catch (err) { showToast(err.message, 'error'); }
+}
+
+function pollAlerts() {
+    if (!authReady()) return;
+    loadNotifications();
 }
 
 function startAlertPolling(reset) {
-    if (reset) { localStorage.removeItem('packieai_alert_snapshot'); }
+    if (reset) notifState.status = null;
     if (alerts.timer) clearInterval(alerts.timer);
-    pollAlerts();
-    alerts.timer = setInterval(pollAlerts, 15000);
+    alerts.timer = setInterval(pollAlerts, 30000);
 }
 
 async function api(path, options) {
     options = options || {};
-    const headers = authHeaders(options.headers || {}, options.method || 'GET');
+    const method = (options.method || 'GET').toUpperCase();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateConnectivity();
+        throw new Error(method === 'GET' ? 'You are offline. Current data is unavailable.' : 'You are offline. Nothing was sent.');
+    }
+    const headers = authHeaders(options.headers || {}, method);
     if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-    const response = await fetch(path, Object.assign({}, options, { headers, credentials: 'same-origin' }));
+    const requestOptions = Object.assign({ cache: 'no-store' }, options, { headers, credentials: 'same-origin' });
+    let response;
+    try {
+        response = await fetch(path, requestOptions);
+    } catch (networkError) {
+        updateConnectivity();
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            throw new Error(method === 'GET' ? 'You are offline. Current data is unavailable.' : 'You are offline. Nothing was sent.');
+        }
+        if (method === 'GET') throw new Error('Network error. Check your connection.');
+        throw new Error('Network error. The request may not have reached the server. Check the delivery status before trying again.');
+    }
     if (!response.ok) {
-        if (response.status === 403) throw new Error(state.cfAuth ? 'Your Cloudflare Access session could not authorize this request. Reload the page.' : 'API key missing or wrong. Enter your API key in Settings.');
+        if (response.status === 401 || (response.status === 403 && state.cfAuth)) {
+            showSessionExpired();
+            throw new Error('Your session expired or is not authorized. Sign in again.');
+        }
+        if (response.status === 403) throw new Error('API key missing or wrong. Enter your API key in Settings.');
         let detail = response.statusText;
         try { const data = await response.json(); detail = data.detail || detail; } catch (e) {}
         throw new Error(detail || ('HTTP ' + response.status));
@@ -1930,8 +2521,9 @@ async function api(path, options) {
 
 async function downloadFile(path, filename) {
     try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('You are offline.');
         const headers = authHeaders({}, 'GET');
-        const response = await fetch(path, { headers, credentials: 'same-origin' });
+        const response = await fetch(path, { headers, credentials: 'same-origin', cache: 'no-store' });
         if (!response.ok) {
             let detail = response.statusText;
             try { const data = await response.json(); detail = data.detail || detail; } catch (e) {}
@@ -3171,6 +3763,8 @@ async function loadSettings() {
     } catch (err) {
         document.getElementById('ai-providers-body').innerHTML = '<tr><td colspan="7" class="empty-state">' + esc(err.message) + '</td></tr>';
     }
+    loadAiProviderHealth();
+    loadNotificationSettings();
 }
 
 function renderAiProviders(data) {
@@ -4298,14 +4892,7 @@ async function clearApiKey() {
     saveKey();
 }
 
-function updateAlertsButton() {
-    const btn = document.getElementById('alerts-btn');
-    if (!btn) return;
-    if (!alertsSupported()) { btn.textContent = 'Alerts not supported'; btn.disabled = true; return; }
-    if (Notification.permission === 'granted') btn.textContent = 'Alerts on';
-    else if (Notification.permission === 'denied') btn.textContent = 'Alerts blocked';
-    else btn.textContent = 'Enable alerts';
-}
+// updateAlertsButton is defined once in the notification section above.
 
 function toggleMenu(id) {
     const target = document.getElementById(id);
@@ -4372,6 +4959,7 @@ async function refreshIntegrationsPill() {
 async function loadAccount() {
     try {
         const me = await api('/api/auth/me');
+        state.teamDomain = me.team_domain || '';
         if (me.gate_enabled) enableCloudflareAuth();
         const email = me.email || me.identity || '';
         if (email) {
@@ -4394,6 +4982,7 @@ async function loadAccount() {
         loadConversations();
     }
     loadNotifications();
+    loadNotificationSettings();
 }
 
 function refreshShellStatus() {
@@ -4408,14 +4997,43 @@ function refreshShellStatus() {
 /* ============================================================
    Notifications and quick actions
    ============================================================ */
+function notifPanelStateText() {
+    const settings = (notifState.status && notifState.status.settings) || {};
+    if (!authReady()) return 'Sign in to load private alerts.';
+    if (!pushSupported()) return 'Push is not supported by this browser; dashboard alerts still work.';
+    if (settings.master_enabled === false) return 'Push is off. Alerts are still recorded.';
+    if (settings.silence && settings.silence.active) {
+        return settings.silence.indefinite ? 'Silenced until you turn it back on.' : ('Silenced until ' + new Date(settings.silence.ends_at).toLocaleString() + '.');
+    }
+    if (settings.quiet_active_now) return 'Quiet hours are active now. Push is paused.';
+    if (notificationPermission() === 'granted') return 'Permission granted. Delivery is best effort.';
+    if (notificationPermission() === 'denied') return 'Browser notifications are blocked.';
+    return 'Permission not granted. Open Settings to enable notifications.';
+}
+
 function renderNotifPanel() {
     const panel = document.getElementById('notif-panel');
     if (!panel) return;
+    const settings = (notifState.status && notifState.status.settings) || {};
+    const silence = settings.silence || {};
+    let head = '<div class="notif-panel-head"><div><strong>Alerts</strong></div><button class="btn btn-sm btn-ghost" type="button" onclick="openNotificationSettings()">Settings</button></div>' +
+        '<div class="notif-panel-state">' + esc(notifPanelStateText()) + '</div>';
+    if (silence.active) {
+        head += '<div class="notif-panel-silence"><strong>Silence active</strong><div>' +
+            esc(silence.indefinite ? 'Until you turn it back on.' : ('Until ' + new Date(silence.ends_at).toLocaleString() + '.')) +
+            '</div><div class="row"><button class="btn btn-sm" type="button" onclick="clearNotificationSilence()">Turn back on</button><button class="btn btn-sm btn-ghost" type="button" onclick="openNotificationSettings()">Manage</button></div></div>';
+    } else {
+        head += '<div class="notif-panel-silence"><strong>Quick silence</strong><div class="row">' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotifications(60)">1 hour</button>' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotifications(480)">8 hours</button>' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="silenceNotifications(1440)">24 hours</button>' +
+            '<button class="btn btn-sm btn-ghost" type="button" onclick="openNotificationSettings()">More</button></div></div>';
+    }
     if (!PACKIE.notifications.length) {
-        panel.innerHTML = '<div class="menu-label">Recent activity</div><div class="notif-empty">No recent activity could be loaded. Add a valid API key in Settings to load notifications.</div>';
+        panel.innerHTML = head + '<div class="menu-label">Recent activity</div><div class="notif-empty">No recent activity could be loaded. Alerts still appear in Settings when you are signed in.</div>';
         return;
     }
-    panel.innerHTML = '<div class="menu-label">Recent activity</div>' + PACKIE.notifications.map(function (n, i) {
+    panel.innerHTML = head + '<div class="menu-label">Recent activity</div>' + PACKIE.notifications.slice(0, 12).map(function (n, i) {
         return '<button class="notif-item" type="button" onclick="runNotification(' + i + ')">' +
             '<span class="notif-ico">' + iconMarkup(n.icon || 'alert', 'icon-sm') + '</span>' +
             '<span class="notif-main"><span class="notif-title">' + esc(n.title) + '</span><br>' +
@@ -4430,18 +5048,48 @@ function runNotification(i) {
     if (n && typeof n.run === 'function') n.run();
 }
 
+function openAlertTarget(alert) {
+    const url = String((alert && alert.url) || '/dashboard/');
+    const hash = url.indexOf('#') >= 0 ? url.slice(url.indexOf('#') + 1) : '';
+    if (hash && TAB_META[hash]) showTab(hash);
+    if (alert && alert.conversation_id && typeof selectConversation === 'function') {
+        showTab('inbox');
+        selectConversation(alert.conversation_id);
+    }
+}
+
 async function loadNotifications() {
     if (!authReady()) { PACKIE.notifications = []; renderNotifPanel(); updateNotifBadge(); return; }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { updateConnectivity(); return; }
     try {
         const results = await Promise.allSettled([
             api('/api/conversations?limit=8'),
             api('/api/security/events?limit=8'),
-            api('/api/cases?limit=6')
+            api('/api/cases?limit=6'),
+            api('/api/notifications')
         ]);
         const items = [];
         const convs = results[0].status === 'fulfilled' ? (results[0].value.items || []) : [];
         const secs = results[1].status === 'fulfilled' ? (results[1].value.items || []) : [];
         const cases = results[2].status === 'fulfilled' ? (results[2].value.items || []) : [];
+        const notifData = results[3].status === 'fulfilled' ? results[3].value : null;
+        if (notifData) {
+            notifState.status = notifData;
+            renderNotificationBanner(notifData);
+            updateAlertsButton();
+            const alerts = (notifData.alerts && notifData.alerts.items) || [];
+            alerts.slice(0, 8).forEach(function (a) {
+                items.push({
+                    at: a.created_at, icon: a.event_type === 'delivery_failure' || a.event_type === 'provider_outage' ? 'alert' : 'inbox',
+                    title: a.title,
+                    sub: a.body + ' · Push: ' + (a.push_status || 'pending') + (a.push_reason ? ' (' + a.push_reason + ')' : ''),
+                    run: function () {
+                        if (!a.read) markNotificationRead(a.alert_id);
+                        openAlertTarget(a);
+                    }
+                });
+            });
+        }
         convs.slice(0, 5).forEach(function (c) {
             items.push({
                 at: c.last_message_at, icon: c.is_scam ? 'alert' : 'inbox',
@@ -4477,9 +5125,11 @@ function updateNotifBadge() {
     const badge = document.getElementById('notif-count');
     if (!badge) return;
     const seen = safeStore.get('packieai_notif_seen');
-    const n = PACKIE.notifications.filter(function (i) {
+    const localUnread = PACKIE.notifications.filter(function (i) {
         return i.at && (!seen || new Date(i.at).getTime() > new Date(seen).getTime());
     }).length;
+    const serverUnread = (notifState.status && notifState.status.alerts && notifState.status.alerts.unread) || 0;
+    const n = Math.max(localUnread, serverUnread);
     if (n > 0) { badge.textContent = n > 9 ? '9+' : String(n); badge.classList.remove('hidden'); }
     else badge.classList.add('hidden');
 }
@@ -6333,11 +6983,7 @@ function initPremiumConsole() {
     if (confirmCancel) confirmCancel.addEventListener('click', function () { settleConfirm(false); });
     const confirmBack = document.getElementById('confirm-backdrop');
     if (confirmBack) confirmBack.addEventListener('mousedown', function (e) { if (e.target === confirmBack) settleConfirm(false); });
-    if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function () {
-            navigator.serviceWorker.register('/dashboard/sw.js', { scope: '/dashboard/' }).catch(function () {});
-        });
-    }
+    registerPackieServiceWorker();
     setInterval(refreshHealth, 30000);
     setInterval(function () {
         if (PACKIE.tab === 'inbox') refreshInboxBadge();

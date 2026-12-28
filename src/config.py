@@ -118,6 +118,14 @@ class _Settings:
         self.FOLLOWUP_WORKER_ENABLED = os.getenv("FOLLOWUP_WORKER_ENABLED", "true").lower() == "true"
         self.FOLLOWUP_POLL_SECONDS = float(os.getenv("FOLLOWUP_POLL_SECONDS", "10"))
         self.FOLLOWUP_BATCH_SIZE = int(os.getenv("FOLLOWUP_BATCH_SIZE", "25"))
+        # Opt-in private Web Push notifications. VAPID private key stays server-side only.
+        self.PUSH_NOTIFICATIONS_ENABLED = os.getenv("PUSH_NOTIFICATIONS_ENABLED", "true").lower() == "true"
+        self.PUSH_VAPID_PUBLIC_KEY = os.getenv("PUSH_VAPID_PUBLIC_KEY", "").strip()
+        self.PUSH_VAPID_PRIVATE_KEY = os.getenv("PUSH_VAPID_PRIVATE_KEY", "").strip()
+        self.PUSH_VAPID_SUBJECT = os.getenv("PUSH_VAPID_SUBJECT", "mailto:admin@packieai.local").strip()
+        self.PUSH_WORKER_ENABLED = os.getenv("PUSH_WORKER_ENABLED", "true").lower() == "true"
+        self.PUSH_POLL_SECONDS = float(os.getenv("PUSH_POLL_SECONDS", "10"))
+        self.PUSH_BATCH_SIZE = int(os.getenv("PUSH_BATCH_SIZE", "25"))
         # Public base URL for tracked links (falls back to https://PUBLIC_HOST).
         # Set this to a separate neutral domain so links do not expose the PackieAI host.
         self.TRACKED_LINK_BASE = os.getenv("TRACKED_LINK_BASE", "")
@@ -329,6 +337,11 @@ def validate_startup():
         logger.warning("Modal AI provider configuration is incomplete — jobs wait for operator review")
     if not settings.OWNER_PHONE:
         logger.warning("OWNER_PHONE is not set — call notifications will be skipped")
+    push_keys_partial = any((settings.PUSH_VAPID_PUBLIC_KEY, settings.PUSH_VAPID_PRIVATE_KEY)) and not (
+        settings.PUSH_VAPID_PUBLIC_KEY and settings.PUSH_VAPID_PRIVATE_KEY and settings.PUSH_VAPID_SUBJECT
+    )
+    if push_keys_partial:
+        logger.warning("PUSH_VAPID_PUBLIC_KEY/PUSH_VAPID_PRIVATE_KEY/PUSH_VAPID_SUBJECT are incomplete — device push registration is disabled")
     if settings.VOICE_CONSOLE_LIVE_ANSWER_ENABLED or settings.VOICE_FORWARDING_ENABLED:
         missing_voice = [
             name for name, value in (

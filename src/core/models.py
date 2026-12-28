@@ -980,3 +980,99 @@ class ConversationScheduledAction(Base):
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class PushSubscription(Base):
+    """One opt-in browser/device Web Push subscription for an operator.
+
+    The endpoint and encryption keys are secrets: they are encrypted at rest and never
+    returned by the API. subscription_id is the opaque public identifier.
+    """
+    __tablename__ = "push_subscriptions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    subscription_id = Column(String(80), unique=True, index=True, nullable=False)
+    owner = Column(String(200), nullable=False, default="", index=True)
+    endpoint_hash = Column(String(64), unique=True, index=True, nullable=False)
+    endpoint_encrypted = Column(Text, nullable=True)
+    p256dh_encrypted = Column(Text, nullable=True)
+    auth_encrypted = Column(Text, nullable=True)
+    label = Column(String(120), nullable=False, default="Browser device")
+    user_agent = Column(String(300), nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    last_seen_at = Column(DateTime, default=_utcnow)
+    last_success_at = Column(DateTime, nullable=True)
+    last_failure_at = Column(DateTime, nullable=True)
+    failure_count = Column(Integer, nullable=False, default=0)
+    disabled_at = Column(DateTime, nullable=True)
+    disabled_reason = Column(String(80), nullable=True)
+
+
+class NotificationSettings(Base):
+    """Operator notification controls. One row (id=1), shared by dashboard operators."""
+    __tablename__ = "notification_settings"
+
+    id = Column(Integer, primary_key=True)
+    master_enabled = Column(Boolean, nullable=False, default=True)
+    event_preferences = Column(MutableDict.as_mutable(JSON), default=dict)
+    silenced_until = Column(DateTime, nullable=True)
+    silenced_indefinitely = Column(Boolean, nullable=False, default=False)
+    silence_started_at = Column(DateTime, nullable=True)
+    silence_reason = Column(String(120), nullable=True)
+    quiet_hours_enabled = Column(Boolean, nullable=False, default=False)
+    quiet_start = Column(String(5), nullable=False, default="22:00")
+    quiet_end = Column(String(5), nullable=False, default="07:00")
+    timezone = Column(String(80), nullable=False, default="UTC")
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    updated_by = Column(String(120), nullable=True)
+
+
+class OperatorAlert(Base):
+    """Dashboard alert history. Alerts are always recorded even while push is silenced."""
+    __tablename__ = "operator_alerts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    alert_id = Column(String(80), unique=True, index=True, nullable=False)
+    event_type = Column(String(40), nullable=False, index=True)
+    title = Column(String(160), nullable=False)
+    body = Column(String(300), nullable=False)
+    url = Column(String(200), nullable=False, default="/dashboard/")
+    conversation_id = Column(Integer, nullable=True, index=True)
+    project_id = Column(String(120), nullable=False, default="", index=True)
+    dedupe_key = Column(String(200), unique=True, nullable=True)
+    push_status = Column(String(40), nullable=False, default="pending", index=True)
+    push_reason = Column(String(120), nullable=True)
+    push_attempted_at = Column(DateTime, nullable=True)
+    push_success_count = Column(Integer, nullable=False, default=0)
+    push_failure_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utcnow, index=True)
+    read_at = Column(DateTime, nullable=True, index=True)
+    metadata_json = Column(MutableDict.as_mutable(JSON), default=dict)
+
+
+class PublicShowcase(Base):
+    """Administrator-approved public snapshot of a conversation for the live feed.
+
+    Stores a sanitized copy at approval time so later private changes never leak.
+    Phone numbers are scrubbed before storage and again before public serialization.
+    """
+    __tablename__ = "public_showcase"
+
+    id = Column(Integer, primary_key=True, index=True)
+    showcase_uid = Column(String(40), unique=True, index=True, nullable=False)
+    conversation_id = Column(Integer, ForeignKey("conversations.id"), unique=True, nullable=False, index=True)
+    status = Column(String(20), default="published", index=True)  # published | removed
+    title = Column(String(200), nullable=False)
+    summary = Column(Text, nullable=True)
+    channel = Column(String(30), nullable=True)
+    persona_name = Column(String(120), nullable=True)
+    classification_label = Column(String(60), nullable=True)
+    scam_category = Column(String(80), nullable=True)
+    messages_json = Column(JSON, default=list)
+    indicators_json = Column(JSON, default=list)
+    message_count = Column(Integer, default=0)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+    published_at = Column(DateTime, nullable=True)
+    removed_at = Column(DateTime, nullable=True)

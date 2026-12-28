@@ -1309,6 +1309,27 @@ async def _handle_photon_event_inner(db: Session, event: dict) -> Optional[int]:
         logger.info("[HONEYPOT] Response already claimed for inbound message %s", inbound_message.id)
         return conversation.id
 
+    # Private operator alerts: record generic alert history; push is opt-in and separate.
+    # Never pass message text, phone numbers or a verification code to the alert layer.
+    try:
+        from ..notifications import push as notifications_push
+        notifications_push.record_event(
+            db, "incoming_message", conversation_id=conversation.id, project_id=project_id,
+            dedupe_key=f"inbound:{inbound_message.id}", source=platform,
+        )
+        import re as _re
+        if _re.search(
+            r"\b(?:verification|one[- ]time|security|login|confirmation|authentication)\s+code\b"
+            r"|\b(?:otp|passcode)\b|\b\d{4,8}\b.{0,24}\bcode\b|\bcode\b.{0,24}\b\d{4,8}\b",
+            inbound_text or "", _re.IGNORECASE,
+        ):
+            notifications_push.record_event(
+                db, "verification_message", conversation_id=conversation.id, project_id=project_id,
+                dedupe_key=f"verification:{inbound_message.id}", source=platform,
+            )
+    except Exception as exc:
+        logger.warning("[NOTIFY] Could not record inbound alert: %s", type(exc).__name__)
+
     # Honeypot Distribution Center: reliable campaign attribution (dedicated number or reference code).
     if contact is not None:
         try:
